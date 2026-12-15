@@ -15,7 +15,9 @@ Iestatījumos ir poga, kas tos pārvieto.
 
 JAUNĀKA VERSIJA
 Versiju numuru nav. Mainās tikai mape "app" (ap 1 MB) - 10 GB nav jākopē no jauna.
-Programmā: Iestatījumi -> Atjaunināšana -> "Atjaunināt no faila (.zip)". Iepriekšējā versija paliek kā
+Programmā: Iestatījumi -> Atjaunināšana -> "Pārbaudīt internetā" -> "Lejupielādēt un atjaunināt"
+(no GitHub: github.com/Wolfy123-maker/rakstu-vietu-meistars). Bez interneta: "Atjaunināt no faila (.zip)".
+Programma reizi dienā startējot pati pārbauda, vai ir jaunāka versija, un paziņo. Iepriekšējā versija paliek kā
 app_vecais_<datums>; ja kas nav kārtībā, izdzēs app un pārsauc rezerves kopiju par app.
 Ar roku: aizver programmu un nomaini mapi app ar jauno. Projekti, iestatījumi un labojumi paliek.
 

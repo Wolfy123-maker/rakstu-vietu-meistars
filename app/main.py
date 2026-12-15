@@ -34,17 +34,6 @@ def reveal(p):
     subprocess.Popen(f'explorer /select,"{Path(p)}"')
 
 
-class UpdateCheck(QThread):
-    """Jaunākās versijas pārbaude GitHub fonā."""
-    done = Signal(object, str)
-
-    def run(self):
-        try:
-            self.done.emit(atjauninat.latest(), "")
-        except Exception as e:
-            self.done.emit(None, str(e))
-
-
 class AudioLoader(QThread):
     """Projekta ieraksta nolasīšana fonā: logs ir lietojams uzreiz, atskaņot var, kad audio nolasīts."""
     done = Signal(object, object, str)
@@ -2123,12 +2112,28 @@ class Main(QMainWindow):
         v.addStretch()
 
     def auto_update_check(self):
-        """Reizi dienā fonā: ja GitHub ir jaunāka versija, paziņo statusa rindā."""
+        """Reizi dienā fonā: ja GitHub ir jaunāka versija, paziņo statusa rindā. Qt tīkls: bez pavedieniem, Windows sertifikāti."""
         if not I.get("atjauninat_auto") or not atjauninat.info().get("repo") or I.get("atjauninat_parbaudits") == time.strftime("%Y-%m-%d"):
             return
-        self.upd = UpdateCheck(self)
-        self.upd.done.connect(self.auto_update_done)
-        self.upd.start()
+        from PySide6.QtCore import QUrl
+        from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+        self.net = QNetworkAccessManager(self)
+        req = QNetworkRequest(QUrl(atjauninat.api_url()))
+        for k, v in atjauninat.UA.items():
+            req.setRawHeader(k.encode(), v.encode())
+        req.setTransferTimeout(15000)
+        self.upd = self.net.get(req)
+
+        def got():
+            r = self.upd
+            r.deleteLater()
+            if r.error() != QNetworkReply.NoError:
+                return self.auto_update_done(None, r.errorString())
+            try:
+                self.auto_update_done(atjauninat.parse(json.loads(bytes(r.readAll()))), "")
+            except (ValueError, KeyError, RuntimeError) as e:
+                self.auto_update_done(None, str(e))
+        self.upd.finished.connect(got)
 
     def auto_update_done(self, rel, err):
         if err:
@@ -2535,6 +2540,8 @@ class Main(QMainWindow):
         self.stop_sound()
         if not self.flush(ask=True):
             return e.ignore()
+        if self.loader and self.loader.isRunning():             # ieraksts vēl tiek nolasīts: pagaida (dažas sekundes)
+            self.loader.wait()
         for d, _ in list(self.dlgs):
             d.reject()
         if self.worker and self.worker.isRunning():
