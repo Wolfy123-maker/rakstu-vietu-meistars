@@ -22,9 +22,20 @@ app_vecais_<datums>; ja kas nav kārtībā, izdzēs app un pārsauc rezerves kop
 Ar roku: aizver programmu un nomaini mapi app ar jauno. Projekti, iestatījumi un labojumi paliek.
 
 CITĀ DATORĀ
-Nokopē visu programmas mapi (USB vai ārējais disks, vajag ap 10 GB). Nekas nav jāinstalē, internets nav vajadzīgs.
-Vajag: Windows 10 vai 11, 64 bitu, 8 GB RAM; gramatikai ieteicams 16 GB. Mapi liec vietā, kur drīkst rakstīt (ne Program Files).
+Ar instalētāju: visus failus no instalētāja mapes (Rakstu_vietu_meistars_instalators_<versija>.exe un .bin faili)
+nokopē vienā mapē un palaid .exe. Administratora tiesības un internets nav vajadzīgi.
+  - Noklusēti instalē lietotāja mapē (C:\Users\<vārds>\AppData\Local\Programs\Rakstu vietu meistars);
+    ja C: diskā nav ~10 GB brīvas vietas, izvēlies citu mapi, piem. D:\Rakstu vietu meistars.
+  - Gramatikas modeli (4,9 GB) var neinstalēt: izvēlies "Bez gramatikas modeļa".
+  - Izveido saiti Sākuma izvēlnē (un, ja izvēlas, uz darbvirsmas).
+  - Atinstalē: Windows Iestatījumi -> Programmas -> Rakstu vietu meistars. Projekti un iestatījumi Dokumentos paliek.
+Bez instalētāja: nokopē visu programmas mapi (USB vai ārējais disks, ap 10 GB). Mapi liec vietā, kur drīkst
+rakstīt (ne Program Files).
+Vajag: Windows 10 vai 11, 64 bitu, 8 GB RAM; gramatikai ieteicams 16 GB.
 Ar NVIDIA karti strādā ātri; bez tās strādā ar procesoru, lēnāk.
+
+INSTALĒTĀJA BŪVĒŠANA (izstrādātājam)
+python riki\buvet_instalatoru.py ["<pārnēsājamā mape>"]  -> dist\instalators\  (vajag Inno Setup 7)
 
 LOGO
 app\logo_veidotajs.py veido programmas logo pēc vienota parauga (burti + draudzes logo stūrī):
