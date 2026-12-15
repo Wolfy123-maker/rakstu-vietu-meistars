@@ -10,7 +10,7 @@ Ko dara:
   4. git commit + tag + push un izveido GitHub laidienu ar app.zip (vajag gh, pieslēgtu ar "gh auth login").
 Programmās citos datoros: Iestatījumi -> Atjaunināšana -> Pārbaudīt internetā.
 """
-import json, subprocess, sys, time, zipfile
+import json, os, subprocess, sys, time, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,7 +43,7 @@ def main():
                 f.write(x, "app/" + x.relative_to(APP).as_posix())
     run("git", "add", "-A")
     if run("git", "status", "--porcelain"):
-        run("git", "commit", "-m", f"Versija {ver}\n\n{notes}")
+        run("git", "commit", "-m", f"Versija {ver}\n\n{notes}" + (f"\n\n{os.environ['IZLAIST_PIEZIME']}" if os.environ.get("IZLAIST_PIEZIME") else ""))
     run("git", "tag", f"v{ver}")
     run("git", "push", "origin", "HEAD", "--tags")
     run("gh", "release", "create", f"v{ver}", str(z), "--title", f"Versija {ver}", "--notes", notes)
