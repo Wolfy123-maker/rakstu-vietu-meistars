@@ -1,0 +1,11 @@
+# Repozitorijā ir tikai programma (mape app), rīki un apraksti.
+# Modeļi, Python, Bībeles teksti, rezultāti un testu ieraksti NETIEK publicēti.
+/*
+!/app/
+!/riki/
+!/LASI_MANI.txt
+!/README.md
+!/.gitignore
+!/Instrukcija - Rakstu vietu meistars.docx
+__pycache__/
+*.pyc

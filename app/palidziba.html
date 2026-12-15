@@ -1,0 +1,124 @@
+<!-- Rakstu vietu meistars: palīdzība. Programma to rāda logā "Palīdzība" (F1). Vienkāršs HTML, var labot ar Notepad. -->
+<html><head><meta charset="utf-8"><style>
+body { font-family: "Segoe UI"; font-size: 10.5pt; }
+h1 { font-size: 17pt; color: #1f3a5f; }
+h2 { font-size: 13pt; color: #1f3a5f; margin-top: 18px; }
+td, th { padding: 3px 8px; vertical-align: top; }
+th { text-align: left; background: #e8eef5; }
+.k { font-family: Consolas; background: #eef; }
+.note { color: #555; }
+</style></head><body>
+<h1>Rakstu vietu meistars</h1>
+<p>Programma klausās svētrunas ierakstu, uzraksta transkriptu, atrod tajā Bībeles rakstuvietas un ieliek tās VEGAS projektā kā titrus un marķierus.</p>
+<p><b>Saturs:</b> <a href="#sakums">Ātrais sākums</a> · <a href="#projekti">Projekti un saglabāšana</a> · <a href="#tabulas">Tabulas</a> ·
+<a href="#labosana">Labošana</a> · <a href="#taustini">Taustiņi</a> · <a href="#vegas">VEGAS</a> · <a href="#iestatijumi">Iestatījumi un faili</a> ·
+<a href="#precizitate">Precizitāte</a> · <a href="#internets">Runa caur internetu</a> · <a href="#atjaunot">Jaunāka versija</a> · <a href="#problemas">Ja kas nestrādā</a></p>
+
+<h2><a name="sakums"></a>Ātrais sākums</h2>
+<ol>
+<li>Ievelc logā svētrunas audio vai video failu (vai spied <b>Izvēlēties failu</b>). Apstrāde 20 minūšu ierakstam ar NVIDIA karti aizņem dažas minūtes.</li>
+<li>Pārbaudi cilni <b>Rakstuvietas</b>: dzeltens = jāpārbauda, ķeksītis = iekļaut VEGAS. Dubultklikšķis atskaņo vietu.</li>
+<li>Spied <b>Uz VEGAS ▶</b>.</li>
+</ol>
+<p>Ja gribi vispirms izlabot transkriptu, ieliec ķeksīti <b>Vispirms pārbaudīt transkriptu</b>: programma apstāsies pēc teksta, tu to izlabo un spied <b>Meklēt rakstuvietas ▶</b>.</p>
+
+<h2><a name="projekti"></a>Projekti un saglabāšana</h2>
+<ul>
+<li>Katram ierakstam ir sava mape ar failu <b>projekts.json</b>. Tā tiek izveidota <b>uzreiz</b>, kad sāc apstrādi. Saglabāšana: pēc katras izmaiņas (noklusētais), reizi minūtē vai tikai ar <b>[[saglabat]]</b> – to izvēlas Iestatījumos. Ja projekts nav saglabāts, virsrakstā ir zvaigznīte *, un aizverot programma jautā.</li>
+<li><b>Saglabāt kā</b> ([[saglabat_ka]], arī bultiņa pie “Atvērt projektu”): projekta kopija citā mapē – piemēram, lai sadalītu darbu. Tālāk strādā ar kopiju.</li>
+<li>Augšā labajā pusē redzams, kurš projekts ir atvērts un kad tas saglabāts (vai “nav saglabāts”). Klikšķis uz nosaukuma atver mapi.</li>
+<li>Atverot projektu, apakšā kustas josla un rakstīts, kas notiek. Tabulas parādās uzreiz; ieraksts tiek nolasīts fonā – atskaņot var, kad tas pabeigts.</li>
+<li>Projekti glabājas <b>Dokumenti\Rakstu vietu meistars\rezultati</b> (mapi var mainīt Iestatījumos), nevis programmas mapē.</li>
+<li>Subtitri, CSV un vegas.txt projekta mapē tiek atjaunoti dažas sekundes pēc pēdējās izmaiņas (un vienmēr pirms “Uz VEGAS” un aizverot).</li>
+<li><b>Atvērt projektu</b>: bultiņa pie pogas rāda pēdējos projektus. Programmas sākumā statusa rindā redzams pēdējais darbs.</li>
+<li>Ja apstrādi pārtrauc pēc transkripta, transkripts paliek saglabāts: atver projektu un spied <b>Meklēt rakstuvietas ▶</b>.</li>
+<li>Ja to pašu ierakstu apstrādā vēlreiz, iepriekšējais projekts paliek tajā pašā mapē kā <i>projekts &lt;datums&gt;.json</i>.</li>
+<li>projekts.json ir parasts teksta fails ar aprakstu sākumā; to var atvērt ar Notepad.</li>
+</ul>
+
+<h2><a name="tabulas"></a>Tabulas</h2>
+<ul>
+<li><b>Rakstuvietas</b>: atrastās vietas. <b>Transkripts</b>: viss teksts. <b>Pa sekundēm</b>: vārdi katrā sekundē. <b>Intro un reeli</b>: labākās frāzes īsiem video.</li>
+<li><b>Transkripts blakus</b> (ķeksītis virs tabulas): transkripts redzams labajā pusē, un izvēlētā rakstuvieta tajā parādās pati. Nav jāpārslēdz cilnes.</li>
+<li>Klikšķis uz <b>✓</b> kolonnas virsraksta: rādīt visas / tikai atzīmētās / tikai neatzīmētās rindas, atzīmēt visas redzamās.</li>
+<li>Klikšķis uz cita virsraksta: kārtot (vēlreiz: pretējā secībā). <b>Atlasīt</b>: rādīt tikai rindas ar šo tekstu (visās vai vienā kolonnā).</li>
+<li>Krāsas: <span style="background:#ffd65a">dzeltens</span> = iespējama kļūda, <span style="background:#9cc4ff">zils</span> = izlabots automātiski. Drošība: zaļa augsta, oranža vidēja, sarkana zema.</li>
+<li>Biezāka līnija = sākas jauna minūte (kad kārtots pēc laika). Apakšā: cik rindu atzīmēts.</li>
+<li>Kolonna <b>Transkriptā (↗ atvērt)</b>: parāda to pašu vietu transkriptā.</li>
+<li>Apstrādes laikā transkripts ritinās līdzi. Ja paritini uz augšu, tas apstājas; <b>↓ Sekot līdzi</b> to ieslēdz atpakaļ.</li>
+<li>Dubultklikšķis (vai Enter) atskaņo līdz 3 minūtēm, un iezīme seko skaņai. Klikšķis vai ritenis tabulā sekošanu aptur.</li>
+</ul>
+
+<h2><a name="labosana"></a>Labošana</h2>
+<p>Labais klikšķis uz rindas atver izvēlni. Ja iezīmētas vairākas rindas (Ctrl vai Shift + klikšķis), darbības ar ķeksīšiem un dzēšana attiecas uz visām.</p>
+<ul>
+<li><b>Alternatīvas</b>: citas atbilstošas rakstuvietas, sakārtotas pēc atbilstības teiktajam un kontekstam. Tās meklē tajā brīdī, kad izvēlies, pēc pašreizējā (izlabotā) transkripta un laika. “Paralēlā vieta” = tas pats teksts citā grāmatā.</li>
+<li><b>Pārbaudīt iezīmētās</b> (poga apakšā vai labais klikšķis): iezīmētās rakstuvietas pārbauda vēlreiz pēc izlabotā transkripta un laika. “Der”, “jāmaina” (runātājs nosauc citu vietu vai citē citu pantu gandrīz vārds vārdā) vai “noklausies” (teiktais ar pantu sakrīt maz, bieži tas ir pārstāstīts). Ar ķeksīti atzīmētās nomaina, pārējās netiek aiztiktas. Bultiņa pie pogas: <b>izlabot uzreiz</b> – nomaina tikai “jāmaina”. “Meklēt rakstuvietas no jauna” paliek kā bija.</li>
+<li><b>Labot rakstuvietu</b> ([[labot]]), <b>labot/saīsināt Bībeles tekstu</b> (titrā būs tieši tas teksts; tukšs = oriģinālais), <b>labot sākumu un beigas</b>.</li>
+<li><b>Pievienot izlaistu rakstuvietu</b> (arī no transkripta: “Pievienot rakstuvietu šajā vietā”).</li>
+<li>Transkriptā: <b>Labot rindu</b> ([[labot]]); “Runā teikts” rakstuvietās atjaunojas pats.</li>
+<li>Laiku logā formātu var izvēlēties kā VEGAS laika joslā: hh:mm:ss.mmm, laiks un kadri, sekundes vai kadri. <b>Slīdnis</b> blakus laikam – ātri pārvietot (minūte uz abām pusēm); <b>Solis</b> – cik daudz laiks mainās ar bultiņu vai riteni (precīzi = 1 kadrs vai 0,01 s; arī 0,1 s, 0,5 s, 1 s, 5 s).</li>
+<li><b>Laiks no transkripta</b>: izvēlies rakstuvietu tabulā “Rakstuvietas”, tad transkriptā (vislabāk ar “Transkripts blakus”) labais klikšķis uz rindas → <b>Likt kā sākumu</b> vai <b>Likt kā beigas</b> (arī <b>[[sakums]]</b> un <b>[[beigas]]</b>).</li>
+<li>Labošanas logi neaizsedz programmu: var klikšķināt tabulā arī tad, kad logs ir atvērts. Ja logā nekas nav mainīts, tas aizveras pats; ja ir mainīts, tas paliek atvērts, līdz spied OK vai Atcelt.</li>
+<li>Katru izmaiņu var atsaukt: <b>[[atsaukt]]</b> (līdz 60 soļiem), atkārtot: <b>[[atkartot]]</b>.</li>
+</ul>
+
+<h2><a name="taustini"></a>Taustiņi</h2>
+<!--TAUSTINI-->
+
+<h2><a name="vegas"></a>VEGAS</h2>
+<ul>
+<li>Apakšā pie <b>VEGAS:</b> redzams VEGAS projekts, ar ko šis darbs saistīts. Klikšķis uz nosaukuma parāda failu mapē.</li>
+<li><b>Uz VEGAS ▶</b>: ja VEGAS projekts jau ir zināms, titri un marķieri tiek likti tajā. Bultiņa pie pogas: izvēlēties citu projektu, jaunu projektu RV veidnē, pēdējos projektus un ko likt: titrus un marķierus, tikai titrus vai tikai marķierus.</li>
+<li>Esošā projektā programma pati atrod svētrunas ierakstu (arī sagrieztu) un ieliek titrus īstajās vietās. Oriģināls netiek mainīts: blakus rodas <i>&lt;projekts&gt; + rakstuvietas.veg</i>. Strādā ar VEGAS 2026 projektiem.</li>
+<li><b>Tikai titri</b>: rakstuvietu titri bez “rv” un “/” marķieriem. <b>Tikai marķieri</b>: “rv &lt;rakstuvieta&gt;” un “/”, bez titriem. Zaļie INTRO/REEL reģioni tiek likti vienmēr (pēc ķeksīšiem cilnē “Intro un reeli”).</li>
+<li><b>No VEGAS</b>: nolasa projekta titrus, “rv” marķierus un INTRO/REEL reģionus un ieliek tos šeit (aizstāt vai pievienot). Bultiņa pie pogas: nolasīt no titriem un marķieriem, tikai no titriem vai tikai no marķieriem. Pēc tam šis pats projekts kļūst par “Uz VEGAS” projektu.</li>
+<li>Jaunā projektā: ja svētrunai ir vairākas daļas, programma piedāvā vienu projektu visām daļām.</li>
+<li>Cita VEGAS versija: <i>Tools &gt; Scripting &gt; Rakstu vietu meistars</i> (pirmajā reizē: <i>Rescan Script Menu Folder</i>). Bez skripta: rakstvietas.srt no projekta mapes.</li>
+</ul>
+
+<h2><a name="iestatijumi"></a>Iestatījumi un faili</h2>
+<p>Poga <b>Iestatījumi…</b> ([[iestatijumi]]). Izmaiņas saglabājas uzreiz. Sadaļas:</p>
+<table border="0" cellspacing="0">
+<tr><td><b>Vispārīgi</b></td><td>laika formāts, laika solis, Bībeles tulkojums, ko likt un nolasīt VEGAS, transkripts blakus. Augšā: <b>Visiem projektiem</b> vai <b>Tikai šim projektam</b> – projekta iestatījumi tiek saglabāti projekts.json un atzīmēti ar ●; poga “Šim projektam lietot globālos iestatījumus” tos noņem.</td></tr>
+<tr><td><b>Saglabāšana un faili</b></td><td>projekta saglabāšana (uzreiz / reizi minūtē / tikai ar [[saglabat]]), rezultātu mape, labojumu fails, žurnāls, kur glabāt iestatījumu failu.</td></tr>
+<tr><td><b>Resursi</b></td><td>procesors, atmiņa, videokarte, modeļi. Runas atpazīšana un valodas modelis: automātiski / GPU / procesors. ElevenLabs ieslēgt/izslēgt (atslēga paliek). Procesora pavedieni, atmiņas rezerve, prioritāte.</td></tr>
+<tr><td><b>Taustiņi</b></td><td>visas taustiņu kombinācijas; klikšķini laukā un nospied jauno. Vienādas kombinācijas netiek saglabātas. Šī palīdzība rāda tās pašas.</td></tr>
+<tr><td><b>Atjaunināšana</b></td><td>jaunāka versija no .zip faila (skat. zemāk).</td></tr>
+</table>
+<p>Tavi faili ir atsevišķi no programmas:</p>
+<table border="0" cellspacing="0">
+<tr><td><b>Dokumenti\Rakstu vietu meistars\iestatijumi.json</b></td><td>globālie iestatījumi; katram ir apraksts faila sākumā. Ja Dokumentus nevēlies lietot: Iestatījumi → Saglabāšana un faili → Iestatījumu fails → <b>Programmas mapē</b> (piemēram, pārnēsājamai programmai USB). Tad Dokumentos nekas netiek rakstīts.</td></tr>
+<tr><td><b>rezultati</b></td><td>projekti (katram ierakstam sava mape).</td></tr>
+<tr><td><b>rezultati\Global\labojumi.txt</b></td><td>tavi labojumi vārdiem, ko runas atpazīšana pārprot: <span class="k">nepareizi = pareizi</span>, piemēram <span class="k">Moldes = Mozus</span>. Darbojas nākamajā apstrādē vai ar “Meklēt rakstuvietas no jauna”. Vietu var mainīt.</td></tr>
+<tr><td><b>rezultati\Global\zurnals.log</b></td><td>kas notika, kad un kādas bija kļūdas. Vietu var mainīt (darbojas pēc restartēšanas).</td></tr>
+</table>
+<p class="note">Programmas mapē (app, models, python) ir tikai programma. Agrāk projekti bija programmas mapē “rezultati”; Iestatījumos ir poga, kas tos pārvieto.</p>
+
+<h2><a name="precizitate"></a>Precizitāte</h2>
+<ul>
+<li><b>Gramatika un atstāstītas rakstuvietas</b> (ieslēgts pēc noklusējuma, ja ir valodas modelis): vārdnīca atrod aizdomīgus vārdus, vietējais valodas modelis tos izlabo un atrod arī pārstāstītas Bībeles vietas. Lēnāk, bet precīzāk.</li>
+<li><b>Arī pārfrāzes</b>: atrod vēl vairāk brīvi pārstāstītu vietu, bet daudz nepareizu.</li>
+<li>Ja runātājs saka tikai “14. pantā”, programma ņem tuvāko nodaļu, ko tobrīd lasa.</li>
+<li>Kļūdainus īpašvārdus labāk pievienot labojumi.txt.</li>
+<li>Programma strādā ar pazeminātu prioritāti un atstāj ap 10 % atmiņas citām programmām (abus var mainīt: Iestatījumi → Resursi).</li>
+</ul>
+
+<h2><a name="internets"></a>Runa caur internetu (nav obligāti)</h2>
+<p>Iestatījumi → Resursi: ElevenLabs atslēga un ieslēgšana/izslēgšana. Programma to lieto <b>tikai ar bezmaksas kontu</b> (ap 4,5 stundām mēnesī); ar maksas kontu, bez interneta vai kļūdas gadījumā strādā ar savu modeli. Ieraksts tiek nosūtīts uz ElevenLabs.</p>
+
+<h2><a name="atjaunot"></a>Jaunāka versija</h2>
+<p>Programmai nav versiju numuru. Mainās tikai mape <b>app</b> (ap 1 MB); modeļi, Python un Bībeles teksti (ap 10 GB) paliek.</p>
+<ul>
+<li><b>Iestatījumi → Atjaunināšana → Atjaunināt no faila (.zip)</b>: izvēlies saņemto failu. Programma to pārbauda, aizveras, nomaina mapi app un atveras no jauna. Iepriekšējā versija paliek kā <i>app_vecais_&lt;datums&gt;</i> – ja kas nav kārtībā, izdzēs app un pārsauc rezerves kopiju par app.</li>
+<li><b>Izveidot atjauninājuma failu</b>: tam, kurš sūta jaunāko versiju – saglabā mapi app vienā .zip failā.</li>
+<li>Tavi projekti, iestatījumi un labojumi paliek.</li>
+</ul>
+
+<h2><a name="problemas"></a>Ja kas nestrādā</h2>
+<ul>
+<li>Iestatījumos atver <b>zurnals.log</b> un atsūti to.</li>
+<li>Ja Windows bloķē “Rakstu vietu meistars.exe”, lieto “Rakstu vietu meistars.bat”.</li>
+<li>Audio fails pārvietots: projekts atveras, bet atskaņot nevar. Ieliec audio failu projekta mapē.</li>
+</ul>
+</body></html>

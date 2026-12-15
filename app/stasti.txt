@@ -1,0 +1,164 @@
+# Pazīstami Bībeles stāsti. Formāts: grāmatas nr. nodaļa[:pants[-pants]] | vārdu sākumi (visi ~30 vārdu robežās; a/b = viens no)
+1 1 | dievs/dieva + radij + debes + zem
+1 2:7 | dievs/dieva + radij + piss/pisl/mal + elp
+1 3 | adam + iev/cusk + augl/kok/grek
+1 4 | kain + abel
+1 6 | noa/noas/noam + skirst
+1 11 | babel + torn/valod
+1 18 | abraham + sod/viesi/viri + sar
+1 19 | sodom + gomor
+1 22 | abraham + izak + upur
+1 25 | ezav + jekab + pirmdzimt/viruma/virums
+1 28 | jekab + sapn + kapn
+1 32 | jekab + cinij/cika/lauz + dievu/engel
+1 37 | jazep + brali + pardev/bedr/sapn
+1 39 | jazep + potifar
+1 41 | jazep + farao + sapn
+2 2 | mozu + groz/grozin + nil/upe/niedr
+2 3 | mozu + deg + krum
+2 12 | jera/jeru + asin + durv + egipt/pash/paieso
+2 14 | mozu + jur + skir/parskir/saus
+2 16 | mann + tuksnes
+2 20 | desmit + bausl
+2 32 | zelta + tel + aron/izrael/mozu
+4 13 | izluk + kanaan
+4 21 | vara/varsa/varz + cusk + mozu/tuksnes
+4 22 | bileam + ezel
+6 6 | jerik + mur
+7 7 | gideon + trissimt/300/simt
+7 16 | simson + delil/mati
+8 1 | rut + naom/noomij
+9 3 | samuel + eli + sauc/balss
+9 16 | samuel + david + svaid
+9 17 | david + goliat/milz
+10 11 | david + batseb
+11 3 | salaman + gudrib + luz/bern
+11 17 | elij + krauk/atraitn
+11 18 | elij + baal + ugun/upur/kalna
+11 19 | elij + kadik/klus/vej
+12 2 | elij + elis + debes/ugun
+12 5 | naaman + jordan/spital
+17 4 | ester + moroh/mordoh/mordah/ken/kenin
+18 1 | ijab + satan/zaudej/berni
+26 37 | ecehiel/ezekiel + kaul
+27 3 | sadrah/sadrak + ceplis/cepl/ugun/krasn
+27 5 | belsac + roka/rakst/sien
+27 6 | daniel + lauv
+32 1 | jona + kug/vetr/ninivi/ninive
+32 2 | jona + ziv/zivs
+40 2 | gudr/magi/austrum + zvaigzn + betlem/jez/berns
+40 4 | jez + tuksnes + kardin/velns/velna
+40 6:24 | kalpot + diviem + kung
+40 7:24-27 | nam + klint + smil
+40 13 | sejej + sekl + zem/cel/akmen/ersk
+40 14:13-21 | piec + maiz + ziv
+40 14:22-33 | peter + laiv + uden
+40 18:12-14 | aun/avi/aitin + pazud + devin/deviin/simt
+40 18:21-22 | septindesmit + septin + pied
+40 25:1-13 | desmit + jaunav
+40 25:14-30 | talent + kalp
+40 26:14-16 | juda + trisdesmit + sudrab
+40 26:69-75 | peter + noliedz + gail
+40 27 | pilat + barab/rokas
+40 28:18-20 | ejiet + macek + tautas
+41 4:35-41 | jez + vetr + laiv/vej/jur
+41 12:41-44 | atraitn + artav/grasi/divas
+42 1 | engel + gabriel + marij
+42 2 | betlem + sil/sile/gan
+42 6:31 | dariet + cit + grib + jums
+42 10:25-37 | samariet + laupit/ievain/pazelt/zelsird
+42 10:38-42 | marij + mart + kaj/kalpo/rupej
+42 15:11-32 | pazud + del + tev
+42 15:11-32 | cilvek + divi + deli + mantoj/jaunak
+42 17:11-19 | desmit + spital
+42 19:1-10 | cakej/zakej
+42 22 | getseman + asin/luz
+42 23 | laupitaj + krust + paradiz
+42 24 | emav
+43 2 | kan + kaz + vin + uden
+43 3 | nikodem + piedzim/nakt
+43 4 | samariet + aka + uden
+43 5 | betezd/betzat
+43 8 | laulib + pieker/parkap + akmen
+43 9 | akl + dubl/splav/siloam/siloa
+43 11 | lacar/lazar + kap/mir/auks/uzcel
+43 13 | jez + macek + kajas + mazg
+43 20 | tom + brucem/pirkst + ticesu/netic/tic
+43 21 | peter + mili + vai + avis/aitas/jeri
+44 2 | vasarsvetk/vasarsvet + gar/svet
+44 5 | ananij + sapfir/safir
+44 7 | stefan + akmen/nometa
+44 9 | saul + damask
+44 10 | kornel + peter
+44 16 | pavil + sil + cietum
+58 11 | ticib + varon
+49 6 | dieva + brun + vairog/zobens/ticib
+66 21 | jaun + jeruzalem + debes
+
+# Plaši zināmi panti (trešais lauks: cik vārdu robežās)
+2 20:12 | god + tev + mat | 8
+3 19:18 | mil + tuvak + sev | 8
+5 6:5 | mil + dievu + visas + sirds | 14
+6 24:15 | es + mans/manu + nam + kalpo + kung | 12
+19 46:11 | rimst + atzist | 8
+19 119:105 | vards + kaj + spidekl/gaism | 10
+20 3:5 | palav/uzticies + kung + visas + sirds | 12
+21 1:2 | niecib/tuksib + viss | 4
+23 40:31 | kas + gaida/cer/uztic + kung + jaun + spek | 14
+23 41:10 | nebisti + es + esmu + tev | 9
+23 53:5 | bruc + dziedin | 6
+24 29:11 | nodom/domas + nakotn + ceri | 25
+40 5:13 | zemes + sals + jus | 6
+40 5:14 | pasaul + gaism + jus | 6
+40 5:44 | milie/milet + ienaidniek | 5
+40 6:33 | dzen/mekl + valstib + lietas | 16
+40 7:7 | ludz + taps/tiks + dots/dod | 8
+40 7:12 | dariet + gribat + cilvek | 14
+40 11:28 | nac + pie + manis + bedig/nogur/apgrut | 12
+40 18:20 | divi + tris + vard + sapulc/kopa | 12
+40 19:26 | diev + nekas/viss + iespejam | 8
+40 22:39 | mil + tuvak + sev | 8
+40 28:20 | es + esmu + pie/ar + jums + dienas/pasaul | 10
+41 9:23 | viss + iespejam + tic | 7
+41 12:41-44 | nabag + atrai | 4
+42 23:34 | tevs/tev + piedod + nezin + dara | 10
+43 1:1 | iesakum/sakum + bija + vards | 5
+43 6:47 | tic + man + muzig + dziv | 9
+43 8:12 | es + esmu + pasaul + gaism | 6
+43 8:32 | patiesib + atbrivo/darisbriv/briv | 9
+43 10:10 | dzivib + parpiln/pilnib | 7
+43 10:11 | es + esmu + lab + gans | 6
+43 11:25 | es + esmu + augsam/augsamc + dzivib | 8
+43 13:34 | baus + mil + cit | 12
+43 14:6 | cels + patiesib + dzivib | 8
+43 15:5 | vinakok + zar | 12
+44 1:8 | svet + gara + spek + lieciniek | 22
+45 3:23 | visi + grek | 5
+45 6:23 | grek + alga + nave | 5
+45 8:31 | dievs + par + mums + pret | 9
+45 12:2 | parvert/parmain/atjaunoj/atjaunosan + prat | 6
+49 4:23 | atjaunojieties + gar | 3
+46 6:19 | svet + gara + templ/tempel/namots/majokl | 5
+46 13:13 | ticib + ceri + milestib | 8
+46 15:33 | slikt/launa + sabiedr + tikum | 8
+47 5:17 | krist + jaun + radib | 9
+47 12:9 | pietiek + zelast | 8
+48 2:20 | dzivoju + es + krist + mani | 9
+48 5:22-23 | gara + augl | 4
+48 6:7 | ko + sej/sesi/sej/seji + plau/noplau | 7
+49 2:8-9 | zelast + glab/izglab/pest + ticib | 9
+49 4:22-24 | vec + cilvek + jaun + velc/uzvelc/terp/apgerb | 10
+49 6:17 | bruncep/bruncap/brunucep | 2
+50 4:4 | priecaj + kung + vienmer | 8
+50 4:6 | nezud/neraiz | 2
+50 4:13 | visu + speju | 6
+52 5:16 | esiet + prieci + vienmer | 5
+52 5:17 | ludz + bez + mitas | 6
+55 3:16 | raksti + dieva + iedves | 9
+58 11:1 | ticib + palaviba/stipra/parliec + neredz | 14
+58 13:8 | krist/diev + tas + pats + muzig | 14
+59 2:17 | ticib + darb + nedziv/mir | 8
+60 5:7 | rup + metiet/uzvel/uztic + vin | 10
+62 1:9 | atzis + grek + piedod | 12
+62 4:8 | dievs + ir + milestib | 4
+66 3:20 | stavu + durv + klau | 8

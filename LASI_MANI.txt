@@ -1,0 +1,37 @@
+﻿RAKSTU VIETU MEISTARS
+
+Palaišana: "Rakstu vietu meistars.exe". Ja Windows to bloķē, lieto "Rakstu vietu meistars.bat".
+Ievelc logā svētrunas audio vai video failu. Viss pārējais ir programmā: poga "Palīdzība" (vai F1).
+
+KUR IR TAVI FAILI
+Dokumenti\Rakstu vietu meistars\
+  iestatijumi.json   iestatījumi (ar aprakstu); tos maina programmā: poga "Iestatījumi..."
+  rezultati\         projekti (katram ierakstam sava mape ar projekts.json)
+  rezultati\Global\  labojumi.txt (tavi vārdu labojumi: nepareizi = pareizi) un zurnals.log (ja kas nestrādā, atsūti)
+Visas vietas var mainīt: Iestatījumi -> Saglabāšana un faili. Ja Dokumentus nevēlies lietot (piem., USB),
+izvēlies "Iestatījumu fails: Programmas mapē" - tad iestatijumi.json ir šajā mapē un Dokumentos nekas netiek rakstīts.
+Šajā mapē (programmas mapē) ir tikai programma. Agrākie projekti mapē "rezultati" programmas mapē:
+Iestatījumos ir poga, kas tos pārvieto.
+
+JAUNĀKA VERSIJA
+Versiju numuru nav. Mainās tikai mape "app" (ap 1 MB) - 10 GB nav jākopē no jauna.
+Programmā: Iestatījumi -> Atjaunināšana -> "Atjaunināt no faila (.zip)". Iepriekšējā versija paliek kā
+app_vecais_<datums>; ja kas nav kārtībā, izdzēs app un pārsauc rezerves kopiju par app.
+Ar roku: aizver programmu un nomaini mapi app ar jauno. Projekti, iestatījumi un labojumi paliek.
+
+CITĀ DATORĀ
+Nokopē visu programmas mapi (USB vai ārējais disks, vajag ap 10 GB). Nekas nav jāinstalē, internets nav vajadzīgs.
+Vajag: Windows 10 vai 11, 64 bitu, 8 GB RAM; gramatikai ieteicams 16 GB. Mapi liec vietā, kur drīkst rakstīt (ne Program Files).
+Ar NVIDIA karti strādā ātri; bez tās strādā ar procesoru, lēnāk.
+
+LOGO
+app\logo_veidotajs.py veido programmas logo pēc vienota parauga (burti + draudzes logo stūrī):
+  python logo_veidotajs.py RVM        (otrs variants: --ena)
+
+AUTORTIESĪBAS
+Glika Bībele avotā atzīmēta kā publiski brīva. 1965. un 2012. gada teksts pieder Latvijas Bībeles biedrībai
+(1965. g. arī Britu un ārzemju Bībeles biedrībai): mapes došanai citiem cilvēkiem vajag viņu atļauju.
+Bez šiem tekstiem: izdzēs Latvian1965Bible.xml un Latvian2012Bible.xml no mapes bible_src
+un visu mapē cache; aplikācija strādā ar Gliku, rādītāju izveidos no jauna.
+Runas modelis: LU MII AiLab, Apache 2.0. Pārfrāžu modelis: intfloat/multilingual-e5-small, MIT.
+Gramatikas modelis: Google Gemma 4 E4B, Apache 2.0. Palaidējs: llama.cpp, MIT. Vārdnīca: J. Eisaks, LGPL 2.1 (models/llm/dict).
