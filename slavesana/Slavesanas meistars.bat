@@ -24,4 +24,16 @@ if errorlevel 1 (
     if errorlevel 1 echo Seju meklesanu neizdevas uzstadit - programma stradas bez tas. Nakamreiz meginasu pec 3 dienam.
   )
 )
+rem Cilveku atpazisana (kadri no aizmugures) ar onnxruntime ir ap 2x atraka; bez ta programma to reikina ar OpenCV vai strada bez tas.
+rem Tapat ka OpenCV: megina ne biezak ka reizi 3 dienas un nekad neaptur palaisanu.
+"%PY%" -c "import onnxruntime" 2>nul
+if errorlevel 1 (
+  "%PY%" -c "import sys, riki; sys.exit(0 if riki.due('onnxruntime', 3) else 1)" 2>nul
+  if not errorlevel 1 (
+    echo Uzstadu cilveku atpazisanas dalu ^(onnxruntime^), vajag internetu...
+    "%PY%" -m pip install --upgrade --only-binary :all: --retries 1 --timeout 10 onnxruntime
+    "%PY%" -c "import onnxruntime" 2>nul
+    if errorlevel 1 echo Cilveku atpazisanas dalu neizdevas uzstadit - programma stradas bez tas. Nakamreiz meginasu pec 3 dienam.
+  )
+)
 start "" "%PY:python.exe=pythonw.exe%" main.py %*

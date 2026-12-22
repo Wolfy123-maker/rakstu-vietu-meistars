@@ -1,5 +1,6 @@
-"""Mazās kopijas (proxy) un kadru pārbaude vienā piegājienā; seju meklēšana mazajās kopijās; kadru nolasīšana priekšskatījumam; krāsu salīdzināšana."""
-import importlib.util, threading
+"""Mazās kopijas (proxy) un kadru pārbaude vienā piegājienā; seju un cilvēku meklēšana mazajās kopijās; kadru nolasīšana priekšskatījumam;
+krāsu salīdzināšana."""
+import hashlib, importlib.util, os, threading, time
 from pathlib import Path
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -43,6 +44,11 @@ def _chunks(proj, ranges=None, skip=(3,)):
 def needed(proj, ranges=None):
     """Kuri gabali vajadzīgi posmiem: [(fails, gabala nr.)] - tikai tie, kas vēl nav gatavi."""
     return [(p, i) for p, i, d in _chunks(proj, ranges) if not (d / f"{i}.npz").exists()]
+
+
+def todo(proj, what, skip=(3,)):
+    """Gabali, kuriem vēl nav mērījumu faila {nr}.{what}.npz ("sejas", "cilveki"): darba apjoma novērtēšanai."""
+    return [(p, i) for p, i, d in _chunks(proj, skip=skip) if not (d / f"{i}.{what}.npz").exists()]
 
 
 def _motion(g):
@@ -294,6 +300,367 @@ def faces(proj, cam, S, E):
     T, F = np.concatenate(T), np.concatenate(F)
     o = np.argsort(T, kind="stable")
     return T[o], F[o]
+
+# ---------------------------------------------------------------- cilvēki: cik, kur, no priekšpuses vai no aizmugures
+PK, PSTEP, PMIN = 4, 4, .2                # cik cilvēkus atceras katrā paraugā (lielākie); katrs 4. seju paraugs (ap reizi 2 sekundēs);
+#                                           par skatu spriež tikai, ja cilvēks aizņem vismaz 20% kadra augstuma (mazākiem tas nav droši)
+UNK, FRONT, BACK, SIDE = range(4)         # skats: nezināms, no priekšpuses, no aizmugures, no sāniem
+# Modeļi (abi Apache-2.0): cilvēku meklētājs YOLOX-tiny un pozas modelis MoveNet Lightning. Nav programmas mapē (kopā 30 MB), tāpēc
+# pirmajā reizē tiek lejupielādēti; ja tos ieliek blakus programmai, internetu nevajag. (fails, adrese, SHA-256, MB)
+MODELS = {"det": ("yolox_tiny.onnx", "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
+                  "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7", 20),
+          "pose": ("movenet_lightning.onnx", "https://raw.githubusercontent.com/Kazuhito00/MoveNet-Python-Example/main/onnx/movenet_singlepose_lightning_4.onnx",
+                   "402dadf6a184171f293bc2ef4edf2f96c4b3e0ed6d3b5890198d036a3087b623", 9)}
+_nopose = False
+people_problem = ""                                        # ko pateikt lietotājam, ja pēdējā cilvēku meklēšana nenotika (find_people)
+backend = ""                                               # ar ko modeļi tiek rēķināti: "onnxruntime" vai "OpenCV"
+
+
+_sha = {}                                                  # (fails, izmērs, laiks) -> vai SHA-256 ir īstais: katru failu pārbauda vienreiz
+
+
+def _whole(f, sha):
+    """Vai modeļa fails ir vesels un īstais (pārtraukta kopēšana vai diska kļūda citādi izslēgtu cilvēku atpazīšanu uz visiem laikiem)."""
+    try:
+        st = f.stat()
+        k = str(f), st.st_size, st.st_mtime_ns
+        if k not in _sha:
+            _sha[k] = hashlib.sha256(f.read_bytes()).hexdigest() == sha
+            if not _sha[k]:
+                riki.log(f"Modeļa fails ir bojāts vai nav īstais (SHA-256 nesakrīt), tāpēc netiek izmantots: {f}")
+        return _sha[k]
+    except OSError:
+        return False
+
+
+def _model(key, get=None, stop=None):
+    """Modeļa fails: SLAV_MODELI mapē, blakus programmai vai datu mapē; bojātu failu izlaiž (programmas pašas kopiju izdzēš).
+    get(teksts): ja faila nav, lejupielādē (ne biežāk kā reizi stundā)."""
+    name, url, sha, mb = MODELS[key]
+    own = riki.data_dir() / "modeli" / name
+    for f in (Path(os.environ.get("SLAV_MODELI") or MODEL.parent) / name, MODEL.parent / name, own):
+        if f.exists():
+            if _whole(f, sha):
+                return f
+            if f == own:                                   # tad nākamais solis to lejupielādē no jauna
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+    if get is None:
+        raise FileNotFoundError(f"nav modeļa faila {name}")
+    if not riki.due("modelis_" + key, .04):
+        raise RuntimeError(f"modeli {name} nesen neizdevās lejupielādēt; nākamais mēģinājums pēc stundas")
+    try:
+        riki.fetch(url, own, sha, lambda n, tot: get(f"Lejupielādēju cilvēku atpazīšanas modeli ({mb} MB, tikai vienreiz): {min(100, 100 * n // (tot or mb << 20))}%"), stop)
+    except (riki.Cancelled, riki.Busy) as e:               # atcelts vai gatavo failu neļāva ielikt vietā: nākamreiz drīkst mēģināt uzreiz
+        (riki.data_dir() / f"modelis_{key}.megin").unlink(missing_ok=True)
+        if isinstance(e, riki.Cancelled):
+            raise
+        riki.log_exc(f"Lejupielādēto modeli neizdevās saglabāt: {own}")
+        raise RuntimeError(f"lejupielādēto modeli {name} neizdevās saglabāt (failu tur vaļā cita programma, piem., pretvīruss); "
+                           "nākamajā “Montēt” reizē mēģināšu vēlreiz") from e
+    except Exception as e:
+        riki.log_exc(f"Modeļa lejupielāde neizdevās: {url}")
+        why = "lejupielādētais fails ir bojāts" if isinstance(e, RuntimeError) else "vai ir internets?"
+        raise RuntimeError(f"neizdevās lejupielādēt modeli {name} ({why}); mēģināšu vēlreiz pēc stundas") from e
+    return own
+
+
+def _net(path):
+    """ONNX modelis -> funkcija(ievade) -> izvade. Ar onnxruntime, ja tas ir uzstādīts (ap 2x ātrāk), citādi ar OpenCV.
+    Failu nolasa Python: garumzīmes mapes nosaukumā tad netraucē. Viens kodols: dators paliek lietojams."""
+    global backend
+    data = Path(path).read_bytes()
+    try:
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = so.inter_op_num_threads = 1
+        so.log_severity_level = 3
+        s = ort.InferenceSession(data, so, providers=["CPUExecutionProvider"])
+        i = s.get_inputs()[0]
+        ty, backend = (np.int32 if "int" in i.type else np.float32), "onnxruntime"
+        return lambda x: s.run(None, {i.name: x.astype(ty)})[0]
+    except ImportError:
+        pass
+    except Exception:                                      # onnxruntime ir, bet nestrādā (piem., Windows trūkst VC++ bibliotēku): mēģina OpenCV
+        riki.log_exc("onnxruntime nestrādā, mēģinu ar OpenCV")
+    import cv2
+    n = cv2.dnn.readNetFromONNX(np.frombuffer(data, np.uint8))
+    backend = "OpenCV"
+
+    def run(x):
+        n.setInput(x.astype(np.float32))
+        return n.forward()
+    return run
+
+
+def _match(B, faces):
+    """Kuram ķermenim (x, y, w, h, kadra daļās) ir sava seja: seja ķermeņa augšdaļā, katra seja tikai vienam cilvēkam (tuvākajam)."""
+    c = []
+    for fi, f in enumerate(faces):
+        for bi, (x, y, w, h) in enumerate(B):
+            if x <= f[0] <= x + w and y - .05 * h <= f[1] <= y + .45 * h and f[2] <= .6 * h:
+                c.append((abs(f[0] - x - w / 2) / w + abs(f[1] - y - .12 * h) / h, fi, bi))
+    got, used = [False] * len(B), set()
+    for _, fi, bi in sorted(c):
+        if fi not in used and not got[bi]:
+            used.add(fi)
+            got[bi] = True
+    return got
+
+
+def _view(kp, w, face):
+    """Skats no pleciem: kp[17, (x, y, drošība)] (COCO secība: 5 kreisais, 6 labais plecs), w ķermeņa platums tajās pašās vienībās.
+    Ja cilvēks skatās uz kameru, viņa kreisais plecs attēlā ir pa labi; no aizmugures - otrādi. Šauri pleci = sānskats.
+    Atgriež (skats, drošība 0..1). Sliekšņi noskaņoti uz parastām fotogrāfijām (testi: "cilveki")."""
+    if kp is None or min(kp[5, 2], kp[6, 2]) < .2:         # pleci nav saskatāmi: zinām tikai to, ko rāda seja; "no aizmugures" bez pleciem nesakām nekad
+        return (FRONT, .6) if face else (UNK, 0)
+    sd = float(kp[5, 0] - kp[6, 0]) / w
+    conf = min(1.0, .5 + abs(sd)) * min(1.0, .5 + min(kp[5, 2], kp[6, 2]))
+    if sd <= -.15 and not (face and sd > -.28):            # redzama seja un pleci gandrīz sāniski: cilvēks pagriezies, nevis stāv ar muguru
+        return BACK, conf
+    if sd >= .15 or face and sd > -.05:
+        return FRONT, conf if sd >= .15 else .6
+    return SIDE, .5
+
+
+def analyzer(pose=True):
+    """Funkcija: (kadrs BGR PW x PH, sejas [(x, y, augstums, drošība)] vai None = sameklēt pašai) ->
+    (cilvēku skaits, seju skaits, P[PK, 6]: x, y, platums, augstums (kreisais augšējais stūris, kadra daļas), skats, drošība; lielākie pirmie).
+    None, ja šajā datorā tas nav iespējams (iemesls žurnālā). Modeļiem jau jābūt uz vietas (find_people). Katram pavedienam jāizveido sava.
+    Ja neielādējas tikai pozas modelis (OpenCV 4 bez onnxruntime), strādā bez tā (run.pose = False): "no aizmugures" tad nesaka nekad."""
+    global _nopose
+    try:
+        import cv2
+        fdet = detector()
+        yolo = _net(_model("det"))
+        G, Q = 416, 192
+        pnet = None
+        if pose:
+            try:
+                pnet = _net(_model("pose"))
+                pnet(np.zeros((1, Q, Q, 3), np.uint8))
+            except Exception:
+                pnet = None
+                if not _nopose:                            # žurnālā vienreiz, nevis katram pavedienam un katrā "Montēt"
+                    _nopose = True
+                    riki.log_exc("Pozas modeli neizdevās ielādēt: cilvēkus meklēju bez tā (no aizmugures vai no priekšpuses - nebūs zināms)")
+        g = np.concatenate([np.stack(np.meshgrid(np.arange(G // k), np.arange(G // k)), 2).reshape(-1, 2) for k in (8, 16, 32)])
+        st = np.concatenate([np.full(((G // k) ** 2, 1), k) for k in (8, 16, 32)])
+        r = min(G / PW, G / PH)
+        rw, rh = int(PW * r), int(PH * r)
+
+        def bodies(im):
+            p = np.full((G, G, 3), 114, np.uint8)
+            p[:rh, :rw] = cv2.resize(im, (rw, rh))
+            o = yolo(p.transpose(2, 0, 1)[None])[0]
+            sc = o[:, 4] * o[:, 5]                         # 5: "cilvēks"
+            m = sc > .45
+            if not m.any():
+                return []
+            b = np.concatenate([(o[m, :2] + g[m]) * st[m] - np.exp(o[m, 2:4]) * st[m] / 2, np.exp(o[m, 2:4]) * st[m]], 1) / r
+            keep = np.array(cv2.dnn.NMSBoxes(b.tolist(), sc[m].tolist(), .45, .45)).reshape(-1)
+            b = b[keep]
+            b[:, 2:] = np.minimum(b[:, :2] + b[:, 2:], (PW, PH))
+            b[:, :2] = np.maximum(b[:, :2], 0)
+            b[:, 2:] -= b[:, :2]
+            b = b[(b[:, 2] > 2) & (b[:, 3] > 2)]
+            return b[np.argsort(-b[:, 2] * b[:, 3])].tolist()
+
+        def joints(im, x, y, w, h):
+            x0, y0, x1, y1 = int(max(0, x - .1 * w)), int(max(0, y - .05 * h)), int(min(PW, x + 1.1 * w)), int(min(PH, y + 1.05 * h))
+            c = im[y0:y1, x0:x1]
+            k = Q / max(c.shape[:2])
+            c = cv2.resize(c, (max(1, round(c.shape[1] * k)), max(1, round(c.shape[0] * k))), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
+            p = np.zeros((Q, Q, 3), np.uint8)
+            oy, ox = (Q - c.shape[0]) // 2, (Q - c.shape[1]) // 2
+            p[oy:oy + c.shape[0], ox:ox + c.shape[1]] = c[..., ::-1]
+            o = pnet(p[None])[0, 0]                        # [17, (y, x, drošība)] 0..1
+            return np.stack([(o[:, 1] * Q - ox) / k + x0, (o[:, 0] * Q - oy) / k + y0, o[:, 2]], 1)
+
+        def run(im, faces=None):
+            B = bodies(im)
+            if faces is None:
+                faces = fdet(cv2.resize(im, (DW, DH), interpolation=cv2.INTER_AREA)) if fdet else []
+            got = _match([(x / PW, y / PH, w / PW, h / PH) for x, y, w, h in B[:PK]], faces)
+            P, n = np.zeros((PK, 6), np.float32), 0
+            for i, (x, y, w, h) in enumerate(B[:PK]):
+                v = (UNK, 0)
+                if h >= PMIN * PH:
+                    if pnet and n < 3:                     # pozu skatās tikai 3 lielākajiem: pietiek, lai saprastu kadru, un nemaksā daudz
+                        v, n = _view(joints(im, x, y, w, h), w, got[i]), n + 1
+                    else:
+                        v = _view(None, w, got[i])
+                P[i] = x / PW, y / PH, w / PW, h / PH, *v
+            return len(B), len(faces), P
+        run(np.zeros((PH, PW, 3), np.uint8))               # pārbaude ar īstu mēģinājumu: vai modeļi šajā datorā tiešām rēķinās
+        run.pose = pnet is not None
+        return run
+    except Exception:
+        riki.log_exc("Cilvēku atpazīšanu neizdevās sagatavot")
+        return None
+
+
+def _people(path, i, fps, stop, an):
+    """Viena gabala katrs PSTEP-tais atslēgkadrs (tie paši brīži, kuros meklētas sejas) -> {i}.cilveki.npz blakus gabalam.
+    Sejas ņem no {i}.sejas.npz, ja tās tur ir (tur gan tikai FK lielākās); citādi (zāles kamerām) sameklē šeit, seju failu neaiztiekot.
+    Failā ir arī "pose": vai skatīts ar pozas modeli (ja nē, gabalu apskata vēlreiz, kad pozas modelis ir pieejams; vecos failos tā nav = ir)."""
+    import av
+    d = _dir(path, fps)
+    FT = FF = None
+    try:
+        with np.load(d / f"{i}.sejas.npz") as z:
+            FT, FF = z["t"], z["f"]
+    except (OSError, ValueError, KeyError):
+        pass
+    T, N, P = [], [], []
+    try:
+        with av.open(str(d / f"{i}.mp4")) as box:
+            st = box.streams.video[0]
+            st.codec_context.skip_frame = "NONKEY"
+            for k, fr in enumerate(box.decode(st)):
+                stop.check()
+                if stop.skip:
+                    return 0
+                if k % PSTEP:
+                    continue
+                t = float(fr.pts * st.time_base)
+                fc = [tuple(v) for v in FF[k].tolist() if v[3] > 0] if FT is not None and k < len(FT) and abs(float(FT[k]) - t) < .02 else None
+                n, nf, p = an(fr.to_ndarray(format="bgr24", width=PW, height=PH), fc)
+                T.append(t), N.append((n, nf)), P.append(p)
+    except av.error.InvalidDataError:                      # bojāta mazā kopija: paliek tas, ko izdevās nolasīt, un pie tās vairs neatgriežas
+        riki.log_exc(f"Mazā kopija ir bojāta, cilvēki meklēti tikai nolasāmajā daļā ({len(T)} kadri): {d / f'{i}.mp4'}")
+    np.savez(d / f"{i}.cilveki.tmp.npz", t=np.array(T, np.float32), n=np.array(N, np.int16).reshape(-1, 2), p=np.array(P, np.float32).reshape(-1, PK, 6),
+             pose=np.array(bool(getattr(an, "pose", True))))
+    riki.move(d / f"{i}.cilveki.tmp.npz", d / f"{i}.cilveki.npz")       # Windows: tikko uzrakstītu failu brīdi mēdz turēt pretvīruss
+    return len(T)
+
+
+def _nopose_chunks(proj):
+    """Gabali, kuros cilvēki meklēti bez pozas modeļa: tie jāapskata vēlreiz, tiklīdz pozas modelis šajā datorā strādā."""
+    out = []
+    for p, i, d in _chunks(proj):
+        try:
+            with np.load(d / f"{i}.cilveki.npz") as z:
+                if "pose" in z.files and not z["pose"]:
+                    out.append((p, i))
+        except (OSError, ValueError, KeyError):
+            pass
+    return out
+
+
+def has_people(proj):
+    """Vai šim projektam vismaz kaut kur jau ir meklēti cilvēki (tikai paskatās, vai ir faili)."""
+    return any((d / f"{i}.cilveki.npz").exists() for p, i, d in _chunks(proj))
+
+
+NO_POSE = ("Šajā datorā programma nevar noteikt, vai cilvēki kadrā redzami no aizmugures (trūkst onnxruntime vai jaunāka OpenCV), tāpēc "
+           "“Kadri no aizmugures” pagaidām neko nemaina; viss pārējais strādā. Aizver programmu un ar interneta pieslēgumu palaid "
+           "“Slavesanas meistars.bat”: tā mēģinās uzstādīt trūkstošo.")
+
+
+def find_people(proj, progress, stop, workers=None):
+    """Meklē cilvēkus visos gatavajos gabalos (visām kamerām, arī zāles), kur tie vēl nav meklēti. Atgriež apskatīto kadru skaitu.
+    Ja kaut kā trūkst (OpenCV, modeļi, internets pirmajā reizē) vai kaut kas neizdodas, montāža vienkārši notiek bez šīs ziņas;
+    iemesls paliek mainīgajā `people_problem`. Kļūda vienā gabalā pārējos neaptur. Kamēr tas notiek, stop.skippable ir True:
+    ja kāds ieslēdz stop.skip, atlikušo izlaiž (gatavie gabali paliek, pārējie tiks apskatīti nākamreiz)."""
+    global people_problem
+    people_problem = ""
+    todo = [(p, i) for p, i, d in _chunks(proj) if (d / f"{i}.npz").exists() and not (d / f"{i}.cilveki.npz").exists()]
+    weak = _nopose_chunks(proj)
+    if not todo and not weak:
+        return 0
+    try:
+        if not faces_ok():
+            raise RuntimeError("OpenCV nav uzstādīts")
+        for k in MODELS:
+            _model(k, lambda m: progress(0, m), stop)
+        an = analyzer()
+        if an is None:
+            raise RuntimeError(f"modeļus neizdevās ielādēt; sīkāk: {riki.log_path()}")
+    except riki.Cancelled:
+        raise
+    except Exception as e:
+        people_problem = f"Cilvēku atpazīšana (kadri no aizmugures) šoreiz nenotika: {e}."
+        riki.log(people_problem)
+        return 0
+    if an.pose:
+        todo += weak
+    elif todo:                                             # lai .bat nākamreiz mēģina uzstādīt onnxruntime uzreiz, nevis pēc 3 dienām
+        (riki.data_dir() / "onnxruntime.megin").unlink(missing_ok=True)
+    if not todo:
+        return 0
+    loc, n, bad, t0 = threading.local(), 0, [], time.time()
+
+    def one(p, i):
+        try:
+            if stop.skip:
+                return 0
+            if not hasattr(loc, "an"):
+                loc.an = analyzer()
+            return _people(p, i, proj.fps, stop, loc.an)
+        except riki.Cancelled:
+            raise
+        except Exception as e:                             # nav obligāti: kļūda vienā gabalā neaptur pārējos
+            if not bad:
+                riki.log_exc(f"Cilvēku meklēšana neizdevās: {p}, {i}. minūte")
+            bad.append(type(e).__name__)
+            return 0
+    stop.skip, stop.skippable = False, True
+    try:
+        with ThreadPoolExecutor(workers or max(1, min(2, riki.CORES // 2))) as ex:
+            fs = [ex.submit(one, p, i) for p, i in todo]
+            try:
+                for k, f in enumerate(as_completed(fs), 1):
+                    n += f.result()
+                    left = (time.time() - t0) / k * (len(todo) - k) / 60
+                    progress(k / len(todo), f"Gudrā kadrēšana: skatos, kur ir cilvēki, {k}/{len(todo)} minūtes" +
+                             (f" (vēl ap {left:.0f} min; var izlaist)" if k >= 2 and left >= 1.5 and not stop.skip else ""))
+            except riki.Cancelled:
+                for f in fs:
+                    f.cancel()
+                raise
+        if stop.skip:
+            people_problem = "Cilvēku meklēšana izlaista: montāža notika ar to, kas jau apskatīts; pārējo programma apskatīs nākamajā “Montēt” reizē."
+        elif bad:
+            people_problem = (f"Cilvēku atpazīšana neizdevās {len(bad)} no {len(todo)} video minūtēm ({bad[0]}), tāpēc tur montāža notika bez tās. "
+                              f"Sīkāk: {riki.log_path()}")
+        elif not an.pose:
+            people_problem = NO_POSE
+    finally:
+        stop.skippable = False
+    return n
+
+
+def people(proj, cam, S, E):
+    """Cilvēki kamerai posmā [S, E]: (laiki, n[k, (cilvēku skaits, seju skaits)], p[k, PK, 6]); tukšs, ja nav meklēti."""
+    T, N, P = [], [], []
+    cd = float(CHUNK / proj.fps)
+    for s in cam.segs:
+        if not s.ok:
+            continue
+        a, b = max(S, s.start), min(E, s.end)
+        if b - a < 1:
+            continue
+        d = _dir(s.path, proj.fps)
+        for i in range(int(max(0, s.src(a)) / cd), int(s.src(b) / cd) + 1):
+            f = d / f"{i}.cilveki.npz"
+            if not f.exists():
+                continue
+            try:
+                with np.load(f) as z:
+                    t, n, p = z["t"], z["n"], z["p"]
+            except (OSError, ValueError, KeyError):
+                continue
+            t = s.start + (i * cd + t - s.off) / (1 + s.k)
+            ok = (t >= a) & (t <= b)
+            T.append(t[ok]), N.append(n[ok]), P.append(p[ok])
+    if not T:
+        return np.zeros(0), np.zeros((0, 2), np.int16), np.zeros((0, PK, 6), np.float32)
+    T, N, P = np.concatenate(T), np.concatenate(N), np.concatenate(P)
+    o = np.argsort(T, kind="stable")
+    return T[o], N[o], P[o]
 
 
 class Reader:

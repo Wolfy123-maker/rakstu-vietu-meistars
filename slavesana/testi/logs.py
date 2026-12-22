@@ -13,7 +13,7 @@ import main, modelis as M, riki
 (D / "dati" / "iestatijumi.json").unlink(missing_ok=True)   # iepriekšējās reizes iestatījumi netraucē
 app = QApplication([])
 app.setStyle("Fusion")
-app.setStyleSheet(main.STYLE)
+app.setStyleSheet(main.STYLE.replace("KEKSIS", main.skats.tick()))
 w = main.Main()
 scr = w.screen().availableGeometry()
 print("ekrāns", scr.width(), "x", scr.height(), "- loga sākuma izmērs", w.width(), "x", w.height())
@@ -183,7 +183,7 @@ assert not w.fxopen and w.fxbox.isHidden() and "ieslēgti" in w.fxbtn.text() and
 w.fxbtn.click()
 assert w.fxopen and not w.fxbox.isHidden() and w.fxbtn.text().startswith("▾")
 assert set(w.fx) == {k for k, *_ in main.FX} | {"smart"} and len(w.freqs) == len(P.cams) and w.fx["smart"].isEnabled()
-assert all(c.toolTip() for c in [w.tempo, w.amt, w.strict, w.mode, w.fxbtn, *w.fx.values(), *w.freqs])
+assert all(c.toolTip() for c in [w.tempo, w.amt, w.backs, w.strict, w.mode, w.fxbtn, *w.fx.values(), *w.freqs])
 shots = lambda: sum(len(x["shots"]) for x in P.sections)
 snap = lambda: [(x["a"], x["b"], x["cam"], x["fx"]) for y in P.sections for x in y["shots"]]
 share = lambda ci: sum(x["b"] - x["a"] for y in P.sections for x in y["shots"] if x["cam"] == ci) / sum(y["b"] - y["a"] for y in P.sections)
@@ -235,7 +235,79 @@ assert w.tempo.isEnabled() and w.mode.isEnabled() and not T.locked
 w.amt.setCurrentIndex(1), w.amt.activated.emit(1)
 settle()
 assert snap() == base
+# "Kadri no aizmugures": slēdzis ir, saglabājas, pārmontē uzreiz; ar izdomātiem cilvēkiem zāles kamera ir "no aizmugures"
+import numpy as np
 ci = next(i for i, c in enumerate(P.cams) if c.role == M.HALL)
+assert w.backs.count() == 3 and w.backs.currentData() == 1 and P.set["backs"] == 1 and w.backs.toolTip() and "backs" in main.EDIT
+real = main.video.people
+
+
+def people(proj, cam, S, E):
+    sg = cam.segs[0]
+    t = np.arange(max(S, sg.start), min(E, sg.end), 1.92)
+    n, p = np.full((len(t), 2), (2, 1), np.int16), np.zeros((len(t), main.video.PK, 6), np.float32)
+    p[:, 0] = (.3, .2, .25, .7, main.video.BACK if proj.cams.index(cam) == ci else main.video.FRONT, .9)
+    return t, n, p
+
+
+main.video.people = people
+# kamēr projektam cilvēki vēl nav meklēti (piem., projekts no iepriekšējās versijas), slēdzis neizliekas, ka kaut ko izdarījis
+has, main.video.has_people = main.video.has_people, lambda proj: False
+before, nu = snap(), len(w.undo)
+w.backs.setCurrentIndex(0), w.backs.activated.emit(0)
+settle()
+assert P.set["backs"] == 0 and snap() == before and len(w.undo) == nu and "jāspiež “Montēt”" in w.status.text(), w.status.text()
+w.backs.setCurrentIndex(1), w.backs.activated.emit(1)
+main.video.has_people = lambda proj: True
+assert has(P) in (True, False) and P.set["backs"] == 1
+# bez "Gudrās kadrēšanas" slēdzis ir pelēks un pasaka, kāpēc
+w.fx["smart"].setChecked(False)
+assert not w.backs.isEnabled() and "Šobrīd nedarbojas" in w.backs.toolTip() and "Gudrā kadrēšana" in w.backs.toolTip()
+w.fx["smart"].setChecked(True)
+settle()
+assert w.backs.isEnabled() and "Šobrīd" not in w.backs.toolTip() and snap() != before
+w.reedit()
+b1 = share(ci)
+w.backs.setCurrentIndex(0), w.backs.activated.emit(0)
+settle()
+b0, tip = share(ci), next(x for x in P.sections if x["kind"] == "song")["cams"][str(ci)]
+assert P.set["backs"] == 0 and b0 == 0 and "pielāgota" in w.status.text() and main.riki.load_prefs()["set"]["backs"] == 0
+w.backs.setCurrentIndex(2), w.backs.activated.emit(2)
+settle()
+print(f"kadri no aizmugures “{P.cams[ci].name}”: nerādīt {b0:.0%}, reti {b1:.0%}, normāli {share(ci):.0%}; par kameru: {tip}")
+assert 0 < b1 < share(ci) and "galvenokārt rāda cilvēkus no aizmugures" in tip
+w.fill_cams(), w.fill_sections()
+lab = [x.text() for x in w.cams.itemAt(ci).widget().findChildren(main.QLabel)]
+assert any("rāda no aizmugures" in x for x in lab) and not any("aizmugures" in x.text() for x in w.cams.itemAt(0).widget().findChildren(main.QLabel))
+assert any("no aizmugures" in x.toolTip() for x in w.secs.itemAt(s).widget().findChildren(main.QLabel)), "dziesmas rindā redzams, ko programma secinājusi"
+main.video.people = real
+w.backs.setCurrentIndex(1), w.backs.activated.emit(1)
+settle()
+w.fill_cams()
+assert snap() == base and P.set["backs"] == 1, "bez cilvēku mērījumiem un ar “Reti”: tā pati montāža"
+main.video.has_people = has
+# poga "Izlaist" ir redzama tikai, kamēr notiek izlaižams darbs (cilvēku meklēšana), un to aptur, pārējo neatceļot
+def slow(progress, stop):
+    stop.skippable = True
+    for _ in range(300):
+        progress(.5, "Gudrā kadrēšana: skatos, kur ir cilvēki, 1/9 minūtes")
+        if stop.skip:
+            stop.skippable = False
+            return "izlaists"
+        time.sleep(.02)
+
+
+res = []
+assert not w.bskip.isVisible() and w.bskip.toolTip()
+w.run(slow, res.append, "Pārbaude")
+wait(300)
+assert w.busy and w.bskip.isVisible() and w.bcancel.isVisible()
+w.bskip.click()
+for _ in range(100):
+    if not w.busy:
+        break
+    wait(50)
+assert res == ["izlaists"] and not w.busy and not w.bskip.isVisible()
 sh0 = share(ci)
 w.freqs[ci].setCurrentIndex(0), w.freqs[ci].activated.emit(0)
 settle()
@@ -279,7 +351,7 @@ main.montaza.edit_section = lambda *a, **k: (time.sleep(.3), real_edit(*a, **k))
 rows = lambda lay: [lay.itemAt(k).widget() for k in range(lay.count()) if lay.itemAt(k).widget()]
 w.tempo.setValue(100)
 wait(380)
-assert w.busy and T.locked and not any(c.isEnabled() for c in [w.tempo, w.mode, w.amt, w.strict, w.fx["smart"], w.fxbox, *rows(w.cams), *rows(w.secs)])
+assert w.busy and T.locked and not any(c.isEnabled() for c in [w.tempo, w.mode, w.amt, w.backs, w.strict, w.fx["smart"], w.fxbox, *rows(w.cams), *rows(w.secs)])
 nsec, names = len(P.sections), [x["name"] for x in P.sections]
 w.del_song(s), w.split_song(s), w.set_style(s, 3), w.del_cam(1), w.first_cam(1), w.add_song()
 assert len(P.sections) == nsec and [x["name"] for x in P.sections] == names and len(P.cams) == 3 and "Pagaidi" in w.status.text()
@@ -416,12 +488,13 @@ w.load(D / "ar_izgriezumiem.slav")
 P = w.proj
 assert T.mark == [None, None] and not w.undo
 assert P.cams[ci].freq == 2 and w.freqs[ci].currentData() == 2 and w.tempo.value() == 50 and w.amt.currentData() == 1
-P.set.update(tempo=.2, fx_amt=0, smart=False)                # projekta iestatījumi pēc ielādes ir redzami slēdžos
+P.set.update(tempo=.2, fx_amt=0, smart=False, backs=2)       # projekta iestatījumi pēc ielādes ir redzami slēdžos
 P.save(D / "ar_izgriezumiem.slav")
 w.load(D / "ar_izgriezumiem.slav")
 P = w.proj
-assert w.tempo.value() == 20 and w.amt.currentData() == 0 and not w.fx["smart"].isChecked()
+assert w.tempo.value() == 20 and w.amt.currentData() == 0 and not w.fx["smart"].isChecked() and w.backs.currentData() == 2
 w.tempo.setValue(50), w.amt.setCurrentIndex(1), w.amt.activated.emit(1), w.fx["smart"].setChecked(True)       # nākamajai reizei: noklusējums
+w.backs.setCurrentIndex(1), w.backs.activated.emit(1)
 settle()
 wait(100)
 if len(sys.argv) > 2:

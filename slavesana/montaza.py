@@ -300,6 +300,46 @@ class Faces:
         return float(c[0]), float(c[1]), float(c[2])
 
 
+class People:
+    """Cilvēki vienai kamerai posmā (paraugs ap reizi 2 sekundēs): cik to ir, vai redzami no priekšpuses vai no aizmugures.
+    N[n, (cilvēku skaits, seju skaits)], P[n, 4, (x, y, platums, augstums, skats, drošība)] - sk. video.analyzer."""
+    def __init__(self, T, N, P):
+        self.T = T
+        ar, view, conf = P[:, :, 2] * P[:, :, 3], P[:, :, 4].astype(int), P[:, :, 5]
+        bk = (ar * conf * (view == video.BACK)).sum(1)
+        al = (ar * (view != video.UNK)).sum(1)
+        self.seen = al > 0                                  # ir vismaz viens pietiekami liels cilvēks, par kuru var spriest
+        self.sh = np.where(self.seen, bk / np.where(self.seen, al, 1), 0)      # cik liela daļa no redzamajiem (pēc laukuma) ir ar muguru
+        self.none = (N[:, 0] == 0) & (N[:, 1] == 0)         # ne cilvēku, ne seju
+        many = (N[:, 0] >= 5) & (P[:, :, 3].max(1) < .45)
+        n = int(self.seen.sum())
+        self.back = float(self.sh[self.seen].mean()) if n else 0.0
+        self.behind = bool(n >= max(4, .15 * len(T)) and self.back >= .6)      # kamera, kas cilvēkus pārsvarā rāda no aizmugures
+        self.empty = float(self.none.mean()) if len(T) else 0.0
+        self.wide = bool(len(T) and many.mean() >= .5)
+
+    def _ix(self, t0, t1):
+        return slice(*np.searchsorted(self.T, (t0 - 1, t1 + 1)))
+
+    def backs(self, t0, t1):
+        """Cik lielā mērā šajā vietā redzamie cilvēki ir ar muguru (0..1); None, ja šeit nav mērījumu."""
+        x = self._ix(t0, t1)
+        if x.stop <= x.start:
+            return None
+        return float(self.sh[x][self.seen[x]].mean()) if self.seen[x].any() else 0.0
+
+    def gone(self, t0, t1):
+        """Cik lielā daļā šīs vietas kadrā nav neviena cilvēka; None, ja nav mērījumu."""
+        x = self._ix(t0, t1)
+        return float(self.none[x].mean()) if x.stop > x.start else None
+
+    def text(self):
+        return ", ".join(x for x in ("galvenokārt rāda cilvēkus no aizmugures" if self.behind else
+                                     f"ap {100 * self.back:.0f}% cilvēku redzami no aizmugures" if self.back >= .2 else "",
+                                     "plašs kadrs ar daudz cilvēkiem" if self.wide else "",
+                                     f"{100 * self.empty:.0f}% laika kadrā nav cilvēku" if self.empty >= .3 else "") if x)
+
+
 def focus(proj, cam, a, b):
     """Galvenās sejas vieta kamerā kadros [a, b) vai None (arī tad, ja sejas nav meklētas)."""
     T, F = video.faces(proj, cam, proj.t(a), proj.t(b))
@@ -331,8 +371,14 @@ def _snap_down(beats, target, lo):
     return float(b[-1]) if len(b) else target
 
 
-def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
-    """cams: [(nr, Cam)]; mode: 1 ātrā, 2 lēnā, 3 deja, 4 runa; faces: {nr: Faces} kamerām, kam sejas ir meklētas.
+BACKS = ((0, 0, 0), (8, 40, .08), (3, 12, 1))               # "kadri no aizmugures" reti / normāli: kamera no aizmugures ne biežāk kā reizi tik kadros
+#                                                            un tik sekundēs, un ne vairāk par šo daļu no laika
+BACKS1 = (3, 20, .15)                                       # "reti", ja no priekšpuses filmē tikai viena kamera: citādi tā stāvētu minūti bez maiņas
+
+
+def plan(S, E, mus, cams, qual, mode, st, rng, faces=None, people=None):
+    """cams: [(nr, Cam)]; mode: 1 ātrā, 2 lēnā, 3 deja, 4 runa; faces: {nr: Faces} kamerām, kam sejas ir meklētas;
+    people: {nr: People} kamerām, kam ir meklēti cilvēki (bez tiem viss notiek kā bez šīs ziņas).
     Atgriež [dict t0, t1, cam, d, tr, warn] sekundēs."""
     long_form = st["mode"] == "koncerts"
     slow = mode in (2, 4)
@@ -344,6 +390,20 @@ def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
     target = [x * (sum(fw(r)) / len(fw(r)) if fw(r) else 1) for r, x in enumerate(target)]
     target = [x / sum(target) for x in target]
     used, last, shots = [0.0] * 3, {}, []
+    tlast, tcam = {}, {}                                     # kad kamera pēdējo reizi beidzās; cik ilgi kopā rādīta
+    lastb, ext = {}, 0                                       # tas pats, kas last, tikai skaitot arī kadra pagarinājumus (ext): sk. barred
+    ppl = people or {}
+    bm = max(0, min(2, int(st.get("backs", 1))))             # kadri no aizmugures: 0 nerādīt, 1 reti, 2 normāli
+    behind = {ci for ci, _ in cams if ci in ppl and ppl[ci].behind}
+    if len(behind) == len(cams):                             # visas kameras ir no aizmugures: nav no kā izvēlēties
+        behind = set()
+
+    def barred(ci, t):
+        """Kamera no aizmugures šobrīd nav atļauta: "nerādīt" - nekad; citādi tikko jau bija vai tās jau ir par daudz."""
+        if ci not in behind:
+            return False
+        n, sec, cap = BACKS1 if bm == 1 and len(cams) - len(behind) < 2 else BACKS[bm]
+        return bm == 0 or k + ext - lastb.get(ci, -99) < n or t - tlast.get(ci, -1e9) < sec or tcam.get(ci, 0) + 3 > cap * max(60, t - S + 20)
     beats = np.zeros(0) if mode == 4 else mus.beats
     t, prev, k, flash_t, nflash = S, None, 0, -1e9, 0
     C = dict(cams)
@@ -363,8 +423,13 @@ def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
         if E - end < mn:
             end = E
         best, bs, bend = None, -1e9, end
+        rise = mode != 4 and mus.en(t + 1.5) - mus.en(t - 1.5) > .25
+        bar = {ci for ci, _ in cams if barred(ci, t)}
+        # citas kameras šobrīd nefilmē vai ir kratīgas: tad kameru no aizmugures drīkst (arī ar "nerādīt": mierīgs kadrs no aizmugures ir labāks par kratīgu)
+        if not any(c.seg(t, min(E, t + 2)) and qual[ci].ok(t, min(E, t + 1.5), True) for ci, c in cams if ci not in bar):
+            bar = set()
         for ci, c in cams:
-            if ci == prev:
+            if ci == prev or ci in bar:
                 continue
             q, e1 = qual[ci], end
             if not q.ok(t, end) or not c.seg(t, end):
@@ -377,19 +442,30 @@ def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
                     continue
             tot = sum(used)
             s = 1.5 + 5 * (target[c.role] - (used[c.role] / tot if tot else 0))
-            if mode <= 2 and c.role == HALL and e1 - t > 3.5 * tf:
+            if (mode <= 2 and c.role == HALL or ci in behind and bm < 2) and e1 - t > 3.5 * tf:
                 e1 = _snap_down(beats, t + 3.5 * tf, t + 2.0)
             s += .8 * q.qual(t, e1)
             if mode != 4:
                 # kāpumā - plašs kadrs, uz spēcīga pīķa - tuvplāns, klusās vietās - solists
-                if mus.en(t + 1.5) - mus.en(t - 1.5) > .25:
+                if rise:
                     s += 1.2 * (c.role == HALL)
                 elif mus.is_accent(t, .2):
                     s += .6 * (c.role in (SOLO, MUS))
                 s += .4 * (mus.en(t + 1) < .3 and c.role == SOLO)
             s += .15 * min(6, k - last.get(ci, -10)) + (-.7, 0, .7)[c.freq]
-            if c.role == HALL and len(cams) > 2 and k - last.get(ci, -10) <= 2:      # zāles kadrs nedrīkst atkārtoties katru otro reizi
-                s -= .5
+            if len(cams) > 2 and ci in tlast:                # tā pati kamera pārāk drīz: sliktāk; visstingrāk zāles kadriem
+                gap = (t - tlast[ci]) / tf
+                s -= (.5, .7, 1.5)[c.role] * max(0, 1 - gap / (6, 9, 16)[c.role]) + 2.5 * (c.role == HALL and gap < 7)
+            pv = ppl.get(ci)
+            if pv is not None:
+                if ci in behind and bm == 1:                # kamera no aizmugures: tikai dziesmas sākumā vai lielā kāpumā, citādi nelabprāt
+                    s -= 0 if k == 0 or rise else 1.2
+                else:                                       # šajā vietā galvenie cilvēki ir ar muguru: jo vairāk, jo sliktāk
+                    s -= (4, 2.2, .5)[bm] * (pv.backs(t, e1) or 0)
+                if pv.empty < .5:                           # parasti šajā kamerā cilvēki ir, bet šobrīd kadrs tukšs (viens tukšs paraugs vēl neko nenozīmē)
+                    s -= 9 * max(0, (pv.gone(t, e1) or 0) - 1 / 3)
+                if rise and pv.wide and c.role != HALL:
+                    s += .6
             fc = faces.get(ci) if faces else None
             v = fc.score(t, e1) if fc is not None and c.role in (SOLO, MUS) else None
             if v:                                           # seja skaidri redzama un liela: labāk; solists pazudis no kadra: sliktāk
@@ -406,12 +482,15 @@ def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
         if best is None:
             # iepriekšējo kadru pagarinām, ja tas joprojām labs
             if prev is not None and shots and qual[prev].ok(t, min(E, t + 1), True) and C[prev].seg(shots[-1]["t0"], min(E, t + 1)):
-                ne = min(E, t + max(WIN, qual[prev].run(t, True, mx)))
+                # kamera no aizmugures, kas rādīta tikai tāpēc, ka citas nav: pa mazam gabalam, lai nomainās, tiklīdz cita ir
+                ne = min(E, t + max(WIN, qual[prev].run(t, True, 1.5 if prev in behind and bm < 2 else mx)))
                 if C[prev].seg(shots[-1]["t0"], ne):
-                    shots[-1]["t1"] = t = ne
+                    tcam[prev] = tcam.get(prev, 0) + ne - t
+                    shots[-1]["t1"] = tlast[prev] = t = ne
+                    lastb[prev], ext = k + ext, ext + 1     # pagarinājums skaitās kā kadrs: citādi ar divām kamerām kamera no aizmugures vairs neatgrieztos
                     continue
             bq = -1e9
-            for ci, c in cams:
+            for ci, c in [x for x in cams if x[0] not in bar] or cams:
                 if c.seg(t, min(E, t + 1.5)):
                     v = qual[ci].qual(t, t + 1.5) + .2 * (ci == 0) - .3 * (ci == prev)
                     if v > bq:
@@ -419,6 +498,7 @@ def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
             bend, warn = min(E, t + 1.5), True
             if best is None:                              # nevienai nav 1,5 s: jebkura, kam ir kaut kas
                 have = [(s.end - t, ci) for ci, c in cams for s in c.segs if s.ok and s.start <= t + .001 and s.end > t + .3]
+                have = [x for x in have if x[1] not in bar] or have
                 if have:
                     L, best = max(have)
                     bend = min(E, t + min(L, 1.5))
@@ -449,17 +529,21 @@ def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
                     and ps["t1"] - ps["t0"] > 1.2 and bend - t > 1.2 and same(.4):
                 sh["d"], sh["tr"], flash_t, nflash = .4, "flash", t, nflash + 1
         used[C[best].role] += bend - t
-        last[best] = k
+        last[best], lastb[best], tlast[best], tcam[best] = k, k + ext, bend, tcam.get(best, 0) + bend - t
         prev, k, t = best, k + 1, bend
+    if len(shots) > 1 and E - shots[-1]["t0"] < 1:           # pēdējais kadrs īsāks par sekundi būtu tikai zibsnis: iepriekšējais līdz galam
+        pc, t0 = shots[-2]["cam"], shots[-1]["t0"]
+        if C[pc].seg(shots[-2]["t0"], E) and qual[pc].ok(t0, E, True):
+            shots.pop()
     if shots:
         shots[-1]["t1"] = E
     return shots
 
 
-def _talk_cams(cams, qual, S, E):
-    """Runa / aplausi: 1. kamera un labākā no pārējām."""
+def _talk_cams(cams, qual, S, E, avoid=()):
+    """Runa / aplausi: 1. kamera un labākā no pārējām (avoid: kameras no aizmugures - tikai, ja citu nav)."""
     r = [c for c in cams if c[0] == 0]
-    rest = [(qual[i].qual(S, E) + .3 * (c.role == SOLO) - .5 * c.gopro, i) for i, c in cams
+    rest = [(qual[i].qual(S, E) + .3 * (c.role == SOLO) - .5 * c.gopro - 2 * (i in avoid), i) for i, c in cams
             if i != 0 and (c.seg(S + .5, min(E, S + 3)) or c.seg(max(S, E - 3), E - .5))]
     if rest:
         i = max(rest)[1]
@@ -500,8 +584,10 @@ def edit_section(proj, sec, audio, seed=None):
     fcs = {i: Faces(*video.faces(proj, c, S, E)) for i, c in cams} if st.get("smart", True) else {}
     fcs = {i: f for i, f in fcs.items() if len(f.T)}          # kamerām bez seju mērījumiem viss ir kā agrāk
     mode = 4 if sec["kind"] != "song" else sec["style"] or (2 if mus.slow else 1)
-    use = _talk_cams(cams, qual, S, E) if mode == 4 else cams
-    raw = plan(S, E, mus, use, qual, mode, st, rng, fcs)
+    ppl = {i: People(*video.people(proj, c, S, E)) for i, c in cams} if st.get("smart", True) else {}
+    ppl = {i: p for i, p in ppl.items() if len(p.T)}          # kamerām bez cilvēku mērījumiem arī viss ir kā agrāk
+    use = _talk_cams(cams, qual, S, E, [i for i, p in ppl.items() if p.behind and st.get("backs", 1) < 2]) if mode == 4 else cams
+    raw = plan(S, E, mus, use, qual, mode, st, rng, fcs, ppl)
     slow = mode in (2, 4)
     fps = float(proj.fps)
     ai = max(0, min(2, int(st.get("fx_amt", 1))))              # efektu stiprums: arī cik bieži efekti parādās
@@ -554,7 +640,9 @@ def edit_section(proj, sec, audio, seed=None):
     w = sum(s["warn"] for s in out)
     sec["info"] = f"{M.STYLES[mode].lower()}" + (f", ~{mus.bpm:.0f} BPM" if mode != 4 else "") + \
                   f", {len(out)} kadri" + (f", {np_} tuvplāna lēcieni" if np_ else "") + (f", pārbaudi {w} vietas" if w else "")
-    sec["cams"] = {str(i): q.text() + (f", seja redzama {100 * fcs[i].rate:.0f}% laika" if i in fcs else "") for i, q in qual.items()}
+    sec["cams"] = {str(i): ", ".join(x for x in (q.text(), f"seja redzama {100 * fcs[i].rate:.0f}% laika" if i in fcs else "",
+                                                 ppl[i].text() if i in ppl else "") if x) for i, q in qual.items()}
+    sec["behind"] = sorted(i for i, p in ppl.items() if p.behind)      # kameras, ko programma šajā posmā uzskata par "no aizmugures"
 
 
 def reedit(proj, idx, audio, progress=None, stop=None):
@@ -594,11 +682,17 @@ def edit_all(proj, progress, stop, only=None):
         proj.clean_reels()
     if not proj.sections:
         raise RuntimeError("Nav nevienas dziesmas. Pievieno to sadaļā Dziesmas.")
-    video.prepare(proj, lambda f, m: progress(f * .8, m), stop)
+    smart = bool(proj.set.get("smart", True))
+    # joslas daļas pēc darba apjoma (video minūtes): mazās kopijas, sejas, cilvēki - lai josla nestāv vienā vietā, ja kopijas jau ir gatavas
+    w = [len(video.needed(proj)) + .02, .1 * smart * len(video.todo(proj, "sejas", (2, 3))), .5 * smart * len(video.todo(proj, "cilveki"))]
+    b = [.9 * sum(w[:i]) / sum(w) for i in range(4)]
+    part = lambda i: lambda f, m: progress(b[i] + (b[i + 1] - b[i]) * f, m)
+    video.prepare(proj, part(0), stop)
     note = ""
-    if proj.set.get("smart", True):
-        video.find_faces(proj, lambda f, m: progress(.8 + .1 * f, m), stop)
-        note = video.problem
+    if smart:
+        video.find_faces(proj, part(1), stop)
+        video.find_people(proj, part(2), stop)
+        note = video.problem or video.people_problem       # ja nav OpenCV, pietiek ar vienu paziņojumu
     video.match_colors(proj, lambda f, m: progress(.9 + .04 * f, m), stop)
     a, _ = main_audio(proj)
     done = []

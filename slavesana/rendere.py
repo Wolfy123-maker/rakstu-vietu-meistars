@@ -1,5 +1,5 @@
 """Kopējā skaņa un gala video: no oriģinālajiem failiem, gabalos vairākos procesos reizē, beigās salikts bez pārkodēšanas."""
-import hashlib, json, shutil, tempfile, wave
+import hashlib, json, os, shutil, tempfile, wave
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import numpy as np
@@ -14,7 +14,7 @@ def _raw48(path, stop):
     """Faila skaņa 48 kHz stereo s16 (pagaidu fails, memmap)."""
     f = riki.cache_dir() / f"{riki.key(path, 's48')}.s16"
     if not f.exists():
-        t = f.with_suffix(".tmp")
+        t = f.with_suffix(f".{os.getpid()}.tmp")             # savs katram procesam: divas programmas reizē viena otrai netraucē
         riki.run(["-vn", "-i", path, "-map", "0:a:0", "-af", f"aresample={AR}:async=1:first_pts=0", "-ac", "2", "-f", "s16le", t], stop)
         riki.move(t, f)
     return f
@@ -37,7 +37,7 @@ def build_master(proj, progress, stop):
     if out.exists():
         return out
     N = int(proj.length * AR) + 1
-    tmp = out.with_suffix(".tmp")
+    tmp = out.with_suffix(f".{os.getpid()}.tmp")
     mm = np.memmap(tmp, np.int16, "w+", shape=(N, 2))
     layers = [s for s in proj.cams[0].segs if s.ok and s.audio] + [s for s in proj.desk if s.ok]
     fade = AR // 50
@@ -126,6 +126,25 @@ def _pieces(shots, f0, f1, per=4, lo=None, hi=None, cap=8):
     return list(zip(cuts, cuts[1:] + [f1]))
 
 
+LUMA = []                                                  # katra gabala gaišākais kadrs pēdējā renderēšanā
+BLACK = []                                                 # gabali, kas iznāca melni, lai gan kamerā ir bilde
+
+
+def _bright(proj, sh, f0, f1):
+    """Cik gaišam (0..255) jābūt gaišākajam kadram šajā gabalā pēc mazo kopiju mērījumiem; 0, ja nav zināms."""
+    import video
+    best = 0.0
+    try:
+        for s in sh:
+            a, b = proj.t(max(f0, s["a"])), proj.t(min(f1, s["b"]))
+            _, f = video.features(proj, proj.cams[s["cam"]], a - .2, b + .2)
+            if len(f):
+                best = max(best, float(np.median(f[:, 3])))
+    except Exception:
+        riki.log_exc()
+    return best
+
+
 def _chunk(proj, shots, f0, f1, size, vertical, fades, enc, out, stop, tmp):
     """Viens gabals: ffmpeg filtru virkne visiem kadriem [f0, f1)."""
     F, (W, H), K = proj.fps, size, M.amt(proj.set)
@@ -199,13 +218,27 @@ def _chunk(proj, shots, f0, f1, size, vertical, fades, enc, out, stop, tmp):
         end.append(f"fade=out:{f1 - f0 - fades[1]}:{fades[1]}")
     end.append(f"trim=end_frame={f1 - f0},format=yuv420p")
     fl.append(f"[{cur}]" + ",".join(end) + "[out]")
+    fl.append("[out]split[o1][o2];[o2]fps=1,scale=32:18:flags=area,format=gray[chk]")      # sīka kopija pārbaudei: vai bilde nav melna
+
     def go(hw):
-        riki.run([*[x for j in inp for x in (*hw, *j)], "-filter_complex", ";".join(fl), "-map", "[out]", "-an", *enc,
-                  "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-f", "h264", out], stop, cwd=tmp)
+        raw = riki.run([*[x for j in inp for x in (*hw, *j)], "-filter_complex", ";".join(fl), "-map", "[o1]", "-an", *enc,
+                        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-f", "h264", out,
+                        "-map", "[chk]", "-f", "rawvideo", "-"], stop, cwd=tmp)
+        g = np.frombuffer(raw, np.uint8)
+        return float(g[:len(g) // 576 * 576].reshape(-1, 576).mean(1).max()) if len(g) >= 576 else -1.0
+    want = _bright(proj, sh, f0, f1)
+    dark = lambda y: 0 <= y < 6 and want > 3 * y + 12           # video ir gaišs, bet iznāca melns
     try:
-        go(["-hwaccel", "auto"])
+        y = go(["-hwaccel", "auto"])
+        if dark(y):                                           # videokarte klusām atdod melnus kadrus (trūkst atmiņas): bez tās
+            riki.log(f"Renderēšana: gabals {f0}-{f1} ar videokartes atkodēšanu iznāca melns (gaišums {y:.1f}, vajag ap {want:.0f}); atkārtoju bez tās")
+            raise RuntimeError("melns")
     except RuntimeError:
-        go([])
+        y = go([])
+        if dark(y):
+            riki.log(f"Renderēšana: gabals {f0}-{f1} ir melns arī bez videokartes (gaišums {y:.1f}, vajag ap {want:.0f}); kameras: {sorted({s['cam'] + 1 for s in sh})}")
+            BLACK.append((f0, f1))
+    LUMA.append(y)
     return f1 - f0
 
 
@@ -222,13 +255,29 @@ def encoder(nv, height, quality):
     return ["-c:v", "libx264", "-preset", ("veryfast", "faster", "medium")[quality], "-crf", str((23, 19, 16)[quality]), "-bf", "0", "-g", "50"]
 
 
-def render(proj, jobs, out, progress, stop, size=None, vertical=False, quality=1, nv=None):
+def _peek(path, dur, stop):
+    """Gatavā faila gaišākais no 5 kadriem (0..255), atkodēts bez videokartes; -1, ja neizdodas."""
+    best = -1.0
+    for k in range(5):
+        try:
+            raw = riki.run(["-ss", f"{dur * (k + .5) / 5:.2f}", "-i", path, "-frames:v", "1", "-vf", "scale=32:18:flags=area,format=gray", "-f", "rawvideo", "-"], stop)
+        except RuntimeError:
+            continue
+        if len(raw) >= 576:
+            best = max(best, float(np.frombuffer(raw[:576], np.uint8).mean()))
+    return best
+
+
+def render(proj, jobs, out, progress, stop, size=None, vertical=False, quality=1, nv=None, _again=False):
     """jobs: [(posma nr., f0, f1, video ieeja s, izeja s, skaņas ieeja s, izeja s)] -> viens MP4."""
     nv = riki.has_nvenc() if nv is None else nv
     size = size or ((1080, 1920) if vertical else proj.size)
     if not riki.writable(out):                             # uzreiz, nevis pēc visa renderēšanas laika
         raise RuntimeError(f"Failu “{Path(out).name}” nevar pārrakstīt: tas ir atvērts citā programmā (piemēram, video atskaņotājā). Aizver to un mēģini vēlreiz.")
     tmp = Path(tempfile.mkdtemp(prefix="rend_", dir=riki.cache_dir()))
+    if not _again:
+        del BLACK[:]
+    del LUMA[:]
     try:
         master = _open(build_master(proj, lambda f, m: progress(.02 * f, m), stop))
         for i, c in enumerate(proj.cams):
@@ -269,6 +318,14 @@ def render(proj, jobs, out, progress, stop, size=None, vertical=False, quality=1
         part = Path(out).with_name(Path(out).stem + ".nepabeigts.mp4")
         riki.run(["-framerate", str(proj.fps), "-f", "h264", "-i", allv, "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", af,
                   "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", part], stop)
+        frames = sum(j[2] - j[1] for j in jobs)
+        y = _peek(part, frames / float(proj.fps), stop)
+        riki.log(f"Renderēts {Path(out).name}: {size[0]}x{size[1]}, {frames} kadri, kodētājs {enc[1]}, gabalu gaišums {min(LUMA, default=-1):.0f}-{max(LUMA, default=-1):.0f}, gatavā faila gaišums {y:.0f}")
+        if 0 <= y < 6 and max(LUMA, default=0) > 3 * y + 12 and nv and not _again:      # gabali bija gaiši, fails melns: bez videokartes kodētāja
+            riki.log("Gatavais fails ir melns, lai gan gabali nebija: renderēju vēlreiz bez videokartes kodētāja")
+            part.unlink(missing_ok=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+            return render(proj, jobs, out, progress, stop, size, vertical, quality, False, True)
         riki.move(part, out, f"Video ir gatavs, bet failu “{Path(out).name}” nevar pārrakstīt: tas ir atvērts citā programmā (piemēram, video atskaņotājā). "
                              f"Gatavais video ir saglabāts blakus ar nosaukumu “{part.name}”: aizver atskaņotāju un pārsauc to vai saglabā vēlreiz.")
         progress(1, f"Gatavs: {Path(out).name}")

@@ -13,11 +13,12 @@ ANIM = ("zoom_in", "zoom_out", "pan_l", "pan_r", "push", "pull")                
 FACE = ("zoom_in", "zoom_out", "push", "pull", "punch", "close", "mirror_close")   # mērķē uz seju, ja tās vieta kadrā (px, py) ir zināma
 AMT, AMTS = (0.6, 1.0, 1.5), ["Maigi", "Vidēji", "Izteikti"]                        # efektu stiprums
 FREQ = ["Retāk", "Normāli", "Biežāk"]                                              # cik bieži rādīt kameru
+BACKS = ["Nerādīt", "Reti", "Normāli"]                                             # kadri, kuros cilvēki redzami no aizmugures
 TRANS = {"cut": "Griezums", "fade": "Maiga pāreja", "add": "Gaišā pāreja", "flash": "Zibsnis"}
 MINK = 5                                                   # īsākais gabals, ko vērts atstāt starp izgriezumiem (kadri)
 DEFAULTS = dict(mode="slavesana", strict=0.5, dissolves=True, fade_black=True, slow_zoom=True, long_blend=True, hall_pan=True,
                 slowmo=False, flash=False, light=False, glow=False, contrast=False, gopro=True, color=True, color_amt=1.0, loud=True,
-                smart=True, punch=True, fx_amt=1, tempo=0.5)
+                smart=True, punch=True, fx_amt=1, tempo=0.5, backs=1)
 
 
 class Seg:

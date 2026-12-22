@@ -82,6 +82,70 @@ def due(name, days):
     return True
 
 
+def fetch(url, dst, sha, progress=None, stop=None):
+    """Lejupielādē failu (piem., modeli) un ieliek vietā tikai tad, ja tas ir vesels un īstais (SHA-256). Kļūdas gadījumā OSError / RuntimeError.
+    Pati lejupielāde notiek palīgpavedienā: “Atcelt” nostrādā uzreiz, arī ja savienojums ir iestrēdzis; ja 30 s nepienāk nekas, tā ir kļūda."""
+    import urllib.request
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    for f in dst.parent.glob(dst.name + ".*.tmp"):         # pārtrauktu lejupielāžu atliekas (piem., programma aizvērta pa vidu)
+        try:
+            if time.time() - f.stat().st_mtime > 86400:
+                f.unlink()
+        except OSError:
+            pass
+    tmp, st, quit = dst.with_name(f"{dst.name}.{os.getpid()}.{threading.get_ident()}.tmp"), dict(n=0, tot=0, err=None), threading.Event()
+
+    def work():
+        h = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as r, open(tmp, "wb") as w:
+                st["tot"] = int(r.headers.get("Content-Length") or 0)
+                rd = getattr(r, "read1", r.read)           # read1 atdod to, kas jau pienācis: redzams, vai savienojums vēl dzīvs
+                while not quit.is_set():
+                    b = rd(1 << 16)
+                    if not b:
+                        break
+                    w.write(b), h.update(b)
+                    st["n"] += len(b)
+            if quit.is_set():
+                return
+            if h.hexdigest() != sha:
+                raise RuntimeError(f"lejupielādētais fails “{dst.name}” ir bojāts vai nav īstais ({st['n']} baiti)")
+            move(tmp, dst)                                 # Windows: tikko uzrakstītu failu brīdi mēdz turēt pretvīruss
+        except BaseException as e:
+            st["err"] = e
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    seen, t0 = 0, time.time()
+    try:
+        live = True
+        while live:
+            th.join(.2)
+            live = th.is_alive()
+            if stop and live:
+                stop.check()
+            if st["n"] != seen:
+                seen, t0 = st["n"], time.time()
+                if progress:
+                    progress(seen, st["tot"])
+            elif live and time.time() - t0 > 30:
+                raise OSError(f"lejupielāde apstājās ({seen} baiti): 30 s nekas nepienāk")
+    finally:
+        quit.set()
+    if st["err"]:
+        raise st["err"]
+
+
+class Busy(RuntimeError):
+    """Failu nevar pārrakstīt, jo to tur vaļā cita programma."""
+
+
 def move(src, dst, msg=None):
     """Pārliek gatavu failu īstajā vietā. Windows to neļauj, kamēr vecais fails ir kaut kur atvērts: pamēģina vairākas reizes,
     tad saprotama kļūda."""
@@ -90,7 +154,7 @@ def move(src, dst, msg=None):
             return os.replace(src, dst)
         except PermissionError:
             if k == 5:
-                raise RuntimeError(msg or f"Nevar pārrakstīt failu “{Path(dst).name}”: tas ir atvērts citā programmā. "
+                raise Busy(msg or f"Nevar pārrakstīt failu “{Path(dst).name}”: tas ir atvērts citā programmā. "
                                    "Aizver to (vai aizver un atver šo programmu no jauna) un mēģini vēlreiz.")
             time.sleep(.4)
 
@@ -126,6 +190,7 @@ class Stop:
     """Atcelšana: aptur arī visus palaistos ffmpeg procesus."""
     def __init__(self):
         self.on, self.procs, self.lock = False, set(), threading.Lock()
+        self.skip = self.skippable = False                # izlaižams darba posms (video.find_people): skippable - tagad var; skip - lietotājs to lūdz
 
     def cancel(self):
         with self.lock:

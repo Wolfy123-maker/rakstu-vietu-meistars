@@ -29,15 +29,46 @@ Trīs galvenās pogas (1. Sinhronizēt, 2. Montēt, 3. Saglabāt video) vienmēr
 5. "Saglabāt video": katra dziesma savā MP4 (slavēšana) vai viens garš video ar YouTube nodaļām (koncerts).
    Reels / Shorts: "Atrast labākos brīžus", poga "9:16" parāda vertikālo kadru.
 
-GUDRĀ MONTĀŽA (viss notiek šajā datorā, bez interneta)
-Programma neizmanto nevienu interneta pakalpojumu un neko nekur nesūta. "Gudrība" ir vietēja analīze: sejas kadros,
-kameras kratīšanās un asums, mūzikas ritms, akcenti un skaļums. Visi slēdži ir kreisajā pusē, sadaļā "2. Montāža".
+GUDRĀ MONTĀŽA (viss notiek šajā datorā)
+Programma neizmanto nevienu interneta pakalpojumu un neko nekur nesūta. "Gudrība" ir vietēja analīze: sejas un cilvēki
+kadros, kameras kratīšanās un asums, mūzikas ritms, akcenti un skaļums. Internets vajadzīgs tikai vienreiz, lai
+lejupielādētu cilvēku atpazīšanas modeļus (sk. "Kadri no aizmugures"). Visi slēdži ir kreisajā pusē, sadaļā "2. Montāža".
 Kad dziesmas jau ir samontētas, katra slēdža maiņa tās uzreiz pārmontē (ar roku labotās dziesmas paliek neskartas;
 tām izvēlies dziesmas izvēlnē "Cits montāžas variants"). Ctrl+Z atliek iepriekšējo montāžu.
 - "Gudrā kadrēšana (atrod sejas)": pirmajā "Montēt" reizē programma mazajās kopijās sameklē sejas (dažas minūtes uz
   kameras stundu, tikai vienreiz). Pēc tam Solistu un Mūziķu kamerām biežāk tiek izvēlēti brīži, kur seja ir skaidri
   redzama, un retāk brīži, kur solists ir aizgājis no kadra. Pietuvinājumi un tuvplāni mērķē uz seju (seja paliek kadra
   augšējā trešdaļā), nevis uz kadra vidu, un 9:16 klipi tiek centrēti uz cilvēku.
+- "Kadri no aizmugures" (Nerādīt / Reti / Normāli; sākumā "Reti"): programma mazajās kopijās apskata, kur kadrā ir
+  cilvēki un vai tie redzami no priekšpuses vai no aizmugures (ap reizi 2 sekundēs; tikai vienreiz, visām kamerām, arī
+  zāles). Tas prasa laiku: uz katru kameras stundu ap 2-4 minūtes ātrā datorā un ap 10 minūtes vājā, tātad vairākas kameras
+  ar pāris stundu ierakstu vājā datorā var aizņemt stundu vai vairāk (arī pirmajā "Montēt" reizē pēc programmas atjaunošanas
+  vecam projektam). Apakšā redzams, cik vēl atlicis; ar pogu "Izlaist" to var pārtraukt: montāža notiek ar to, kas jau
+  apskatīts, un pārējo programma apskata nākamajā "Montēt" reizē ("Atcelt" atceļ visu montēšanu; jau apskatītais nepazūd). Kamera, kas cilvēkus pārsvarā rāda no aizmugures (piemēram, zāles galā aiz
+  draudzes), tiek uzskatīta par kameru "no aizmugures". Nerādīt: tā montāžā neparādās, ja vien tajā brīdī ir cita
+  lietojama kamera (ja citas kameras tobrīd nefilmē vai ir kratīgas, tiek rādīta kamera no aizmugures, līdz kāda cita
+  atkal der: mierīgs kadrs no aizmugures ir labāks par kratīgu). Reti: tikai īsi (līdz ~3,5 s) dziesmas sākumā vai lielā
+  kāpumā, ne biežāk kā reizi 40 sekundēs un 8 kadros, kopā ne vairāk par ~8 % laika. Normāli: gandrīz kā citas kameras
+  (ne biežāk kā reizi 12 sekundēs). Ja no priekšpuses filmē tikai viena kamera (piem., pavisam ir divas kameras), "Reti"
+  ir pielaidīgāks (reizi 20 sekundēs, līdz ~15 % laika), citādi tā viena kamera stāvētu minūti bez maiņas; ar "Nerādīt"
+  tad paliek viena kamera visu dziesmu. Arī pārējās kamerās
+  brīži, kur galvenie cilvēki ir ar muguru vai kur cilvēki no kadra ir aizgājuši, tiek izvēlēti retāk.
+  Ko programma secinājusi, redzams, uzvedot peli uz dziesmas rindas (piem., "galvenokārt rāda cilvēkus no aizmugures"),
+  un kameras rindā ("rāda no aizmugures"). Darbojas tikai, ja ieslēgta "Gudrā kadrēšana".
+  GODĪGI: tas pārbaudīts uz parastām fotogrāfijām (31 bilde, 65 cilvēki: no aizmugures pareizi 8 no 9, no priekšpuses
+  52 no 56, neviens nepareizi nosaukts par "no aizmugures"), nevis uz īstiem dievkalpojumu ierakstiem. Skatuves gaismās,
+  tumšā zālē un ar ļoti maziem cilvēkiem kadrā (zem 20 % kadra augstuma programma par skatu nespriež) tas var kļūdīties.
+  Ja kāda kamera novērtēta nepareizi: ieliec "Normāli" un lieto "Cik bieži rādīt" pie kameras.
+  Pirmajā reizē programma lejupielādē divus modeļus (kopā 30 MB) mapē %LOCALAPPDATA%\SlavesanasMeistars\modeli. Ja interneta
+  nav, montāža notiek bez šīs ziņas (apakšā parādās paziņojums) un lejupielāde tiek mēģināta nākamajā "Montēt" reizē
+  (ne biežāk kā reizi stundā). Bez interneta: failus yolox_tiny.onnx un movenet_lightning.onnx var ielikt blakus programmai.
+  Modeļu failus programma pārbauda (SHA-256): bojātu vai nepilnīgi nokopētu failu tā neizmanto un savu kopiju lejupielādē no jauna.
+  Rēķina ar onnxruntime, ja tas ir uzstādīts (.bat to mēģina uzstādīt pats, tāpat kā OpenCV); bez tā - ar OpenCV, ap 2x lēnāk.
+  Ar vecāku OpenCV (4.x) un bez onnxruntime pozas modelis neielādējas: tad programma cilvēkus saskaita, bet nezina, vai tie
+  ir no aizmugures ("Kadri no aizmugures" neko nemaina), un pēc "Montēt" to pasaka. Līdzēs .bat palaišana ar internetu;
+  kad onnxruntime ir uzstādīts, nākamajā "Montēt" reizē šie video tiek apskatīti vēlreiz.
+  Ja projektam cilvēki vēl nav meklēti (projekts no iepriekšējās versijas), slēdža maiņa montāžu nemaina, kamēr nav nospiests "Montēt".
+- Kameras neatkārtojas tik drīz: jo nesenāk kamera rādīta, jo mazāk ticams, ka tā tiks izvēlēta atkal (visstingrāk zālei).
 - "Efektu stiprums" (Maigi / Vidēji / Izteikti): cik liela ir kustība (lēnais pietuvinājums ap 6 / 10 / 15 %,
   pietuvinājums uz seju līdz 11 / 18 / 25 %) un cik bieži efekti parādās. Iepriekšējā versija atbilda "Maigi".
 - "Griezumu temps" (Mierīgāk ... Ātrāk): cik gari ir kadri. Griezumi vienmēr paliek mūzikas ritmā.
@@ -54,6 +85,10 @@ pelēks, un, uzvedot uz tā peli, redzams iemesls. .bat mēģina to uzstādīt p
 3 dienās, lai programma bez interneta neatvērtos lēni. Lai mēģinātu uzreiz: izdzēs failu "opencv.megin" mapē, kas
 aprakstīta sadaļā "JA KAUT KAS NESTRĀDĀ", un palaid .bat vēlreiz.
 Seju meklētājs: YuNet modelis (fails sejas.onnx) no OpenCV Zoo, github.com/opencv/opencv_zoo, MIT licence.
+Cilvēku meklētājs: YOLOX-tiny (yolox_tiny.onnx, 20 MB), github.com/Megvii-BaseDetection/YOLOX, laidiens 0.1.1rc0, Apache-2.0.
+Pozas modelis (pleci: no priekšpuses vai aizmugures): MoveNet SinglePose Lightning (Google, Apache-2.0), ONNX fails no
+github.com/Kazuhito00/MoveNet-Python-Example (Apache-2.0), saglabāts kā movenet_lightning.onnx, 9 MB.
+Abi tiek lejupielādēti pirmajā reizē un pārbaudīti pēc SHA-256 (video.py, MODELS). onnxruntime: MIT licence.
 
 VĀJAM DATORAM
 Montāža un priekšskatījums strādā ar mazajām kopijām, tāpēc 6 kameras nebremzē.
@@ -68,5 +103,6 @@ Ja saglabājot video programma saka, ka failu nevar pārrakstīt: iepriekšējai
 atskaņotājā. Aizver to un saglabā vēlreiz.
 
 PĀRBAUDE (izstrādātājam)
-python testi/tests.py <mape> [analize | viena | kadri | efekti | reels | izgriezt | sejas | vadiba | lecieni | hd | dazadi]
-python testi/logs.py <mape>      ("sejas" vajag arī scikit-image: no tā ir fotogrāfija ar seju)
+python testi/tests.py <mape> [analize | viena | kadri | efekti | reels | izgriezt | sejas | cilveki | vadiba | lecieni | hd | dazadi]
+python testi/logs.py <mape>      ("sejas" vajag arī scikit-image: no tā ir fotogrāfija ar seju; "cilveki" vajag fotogrāfijas
+ar cilvēkiem: mape SLAV_FOTO; modeļus var norādīt ar SLAV_MODELI, citādi tie tiek lejupielādēti)

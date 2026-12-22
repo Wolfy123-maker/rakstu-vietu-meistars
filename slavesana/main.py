@@ -19,7 +19,9 @@ QPushButton, QToolButton, QComboBox, QLineEdit, QSpinBox { background: #262a32; 
 QPushButton:hover, QToolButton:hover { background: #30343d; } QPushButton:disabled, QToolButton:disabled, QComboBox:disabled { color: #5d6370; }
 QPushButton#go { background: #e8a33d; color: #14161a; font-weight: 700; border: none; padding: 9px; } QPushButton#go:disabled { background: #6b5630; }
 QLineEdit#flat { background: transparent; border: 1px solid transparent; padding: 3px; } QLineEdit#flat:focus { border-color: #e8a33d; background: #262a32; }
-QCheckBox { color: #e6e8ec; spacing: 7px; } QFrame#row { background: #1d2026; border-radius: 6px; }
+QCheckBox { color: #e6e8ec; spacing: 8px; } QCheckBox::indicator { width: 18px; height: 18px; border: 2px solid #8a909c; border-radius: 4px; background: #14161a; }
+QCheckBox::indicator:hover { border-color: #e8a33d; } QCheckBox::indicator:checked { background: #e8a33d; border-color: #e8a33d; image: url(KEKSIS); }
+QCheckBox::indicator:disabled { border-color: #3a3f4a; } QCheckBox::indicator:checked:disabled { background: #6b5630; border-color: #6b5630; } QFrame#row { background: #1d2026; border-radius: 6px; }
 QProgressBar { background: #262a32; border: none; border-radius: 4px; height: 8px; } QProgressBar::chunk { background: #e8a33d; border-radius: 4px; }
 QMenu { background: #1d2026; color: #e6e8ec; border: 1px solid #30343d; } QMenu::item:selected { background: #30343d; }
 QComboBox QAbstractItemView { background: #1d2026; color: #e6e8ec; selection-background-color: #30343d; }
@@ -44,10 +46,16 @@ FX = [("dissolves", "Maigas pārejas", "Daļa griezumu ir maiga pārplūšana no
       ("color", "Izlīdzināt kameru krāsas", "Pārējo kameru krāsas tiek pieskaņotas 1. kamerai (nākamajā “Montēt” reizē)"),
       ("loud", "Izlīdzināt skaļumu (YouTube)", "Gatavā video skaļums tiek noregulēts tā, kā to sagaida YouTube")]
 # iestatījumi, pēc kuru maiņas jau samontētās dziesmas uzreiz tiek pārmontētas
-EDIT = {"strict", "tempo", "fx_amt", "smart", "punch", "dissolves", "slow_zoom", "hall_pan", "long_blend", "gopro", "slowmo", "flash", "light"}
+EDIT = {"strict", "tempo", "fx_amt", "backs", "smart", "punch", "dissolves", "slow_zoom", "hall_pan", "long_blend", "gopro", "slowmo", "flash", "light"}
 INSTANT = 300                                              # līdz tik sekundēm dziesmu pārmontē uzreiz (logs uz mirkli sastingst); vairāk - fonā ar progresa joslu
-SMART_TIP = ("Programma pati, šajā datorā un bez interneta, atrod sejas kameru kadros. Tad montāžā biežāk tiek izvēlēti kadri, kur dziedātāja seja ir labi redzama, "
-             "pietuvinājumi un tuvplāni mērķē uz seju, nevis kadra vidu, un 9:16 klipi tiek centrēti uz cilvēku. Pirmajā “Montēt” reizē tas aizņem dažas papildu minūtes.")
+SMART_TIP = ("Programma pati, šajā datorā, atrod sejas un cilvēkus kameru kadros. Tad montāžā biežāk tiek izvēlēti kadri, kur dziedātāja seja ir labi redzama, "
+             "retāk kadri, kur cilvēki redzami no aizmugures vai kadrs ir tukšs, pietuvinājumi un tuvplāni mērķē uz seju, nevis kadra vidu, "
+             "un 9:16 klipi tiek centrēti uz cilvēku. Pirmajā “Montēt” reizē tas aizņem papildu laiku: dažas minūtes, bet gariem ierakstiem vājā datorā "
+             "arī stundu vai vairāk (apakšā redzams, cik atlicis; cilvēku meklēšanu var izlaist ar pogu “Izlaist”).")
+BACKS_TIP = ("Ko darīt ar kadriem, kuros cilvēki redzami no aizmugures (piemēram, kamera zāles galā, kas filmē draudzes muguras). "
+             "Nerādīt: šādi kadri montāžā neparādās, ja vien tajā brīdī ir cita kamera, kas filmē un nav kratīga. Reti: tikai īsi dziesmas sākumā vai lielā kāpumā un nekad divreiz drīz pēc kārtas. "
+             "Normāli: gandrīz kā jebkuru citu kadru, tikai ne vairākas reizes drīz pēc kārtas. Ko programma secinājusi par katru kameru, redzams, uzvedot peli uz dziesmas rindas. "
+             "Darbojas, ja ieslēgta “Gudrā kadrēšana”; jau samontētās dziesmas mainās uzreiz.")
 NO_CV = ("Šajā datorā seju meklēšanas daļa (OpenCV) nav uzstādīta vai nedarbojas. Aizver programmu un ar interneta pieslēgumu palaid "
          "“Slavesanas meistars.bat”: tā mēģinās to uzstādīt pati. Viss pārējais strādā arī bez tās.")
 WHERE = "Sīkāka informācija par kļūdu ir pierakstīta failā (to var atsūtīt programmas veidotājam):\n{}"
@@ -258,6 +266,14 @@ class Main(QMainWindow):
             c = self.fx["smart"]
             c.setEnabled(False)
             c.setToolTip(f"{NO_CV}\n\nIemesls: {why}.")
+        self.backs_state()
+
+    def backs_state(self):
+        """“Kadri no aizmugures” ir lietojams tikai tad, kad tas kaut ko var mainīt; citādi pelēks un pasaka, kāpēc."""
+        ok = self.cv_ok and bool(self.proj.set["smart"])
+        self.backs.setEnabled(ok and not self.busy)
+        self.backs.setToolTip(BACKS_TIP if ok else BACKS_TIP + "\n\nŠobrīd nedarbojas: " +
+                              ("vispirms ieslēdz “Gudrā kadrēšana”." if self.cv_ok else "šajā datorā nav seju meklēšanas daļas (OpenCV)."))
 
     # ------------------------------------------------------------ logs
     def _build(self):
@@ -328,6 +344,8 @@ class Main(QMainWindow):
                "Izteikti: skaidri redzama kustība un vairāk tuvplānu. Mainās uzreiz, arī priekšskatījumā.")
         self.amt = combo(M.AMTS, self.proj.set["fx_amt"], lambda v: self.setting("fx_amt", v))
         row("Efektu stiprums", self.amt, tip)
+        self.backs = combo(M.BACKS, self.proj.set["backs"], lambda v: self.setting("backs", v))
+        row("Kadri no aizmugures", self.backs, BACKS_TIP)
         tip = "Jo vairāk pa labi, jo mazāk kustīgu un neasu kadru nonāk montāžā (kadri tad var būt garāki). Mainās uzreiz."
         self.strict = slider("strict", tip)
         row("Stingrība pret kratīgiem kadriem", self.strict, tip, "Pielaidīgi", "Stingri")
@@ -447,11 +465,15 @@ class Main(QMainWindow):
         self.bar = QProgressBar(maximum=1000, textVisible=False)
         self.bar.setFixedWidth(220)
         self.bcancel = btn("Atcelt", lambda: self.job and self.job.stop.cancel())
+        self.bskip = btn("Izlaist", lambda: self.job and (setattr(self.job.stop, "skip", True), self.bskip.hide(), self.say("Izlaižu: vēl brīdi…")),
+                         "Neskatīties tālāk, kur kadros ir cilvēki (vājā datorā ar gariem ierakstiem tas var būt ilgi). Montāža notiks ar to, kas jau apskatīts; "
+                         "pārējo programma apskatīs nākamajā “Montēt” reizē.")
+        self.bskip.hide()
         for w in (self.time, self.b916, btn("Viss", lambda: self.tl.fit(), "Rādīt visu laika līniju", QToolButton),
                   btn("Dziesma", self.fit_song, "Rādīt dziesmu, kurā ir kursors", QToolButton)):
             h.addWidget(w)
         h.addWidget(self.status, 1)
-        h.addWidget(self.bar), h.addWidget(self.bcancel)
+        h.addWidget(self.bar), h.addWidget(self.bskip), h.addWidget(self.bcancel)
         c.addLayout(h)
         c.addWidget(self.tl)
         sp = QSplitter(Qt.Horizontal)
@@ -507,6 +529,10 @@ class Main(QMainWindow):
         self.autosave()
         if k in self.fx:
             self.fx_title()
+        if k == "smart":
+            self.backs_state()
+        if k == "backs" and any(s["shots"] for s in self.proj.sections) and not video.has_people(self.proj):
+            return self.say("Lai šis darbotos, vienreiz jāspiež “Montēt”: programma apskatīs, kur kadros ir cilvēki.")     # citādi nekas nemainītos
         if k in EDIT:
             self.soon.start()
 
@@ -524,12 +550,13 @@ class Main(QMainWindow):
     def sync_set(self):
         """Slēdži un slīdņi rāda projekta iestatījumus (pēc projekta ielādes)."""
         st = self.proj.set
-        ws = [self.mode, self.tempo, self.strict, self.amt, *self.fx.values()]
+        ws = [self.mode, self.tempo, self.strict, self.amt, self.backs, *self.fx.values()]
         for w in ws:
             w.blockSignals(True)
         self.mode.setCurrentIndex(max(0, self.mode.findData(st["mode"])))
         self.tempo.setValue(int(st["tempo"] * 100)), self.strict.setValue(int(st["strict"] * 100))
         self.amt.setCurrentIndex(max(0, self.amt.findData(st["fx_amt"])))
+        self.backs.setCurrentIndex(max(0, self.backs.findData(st["backs"])))
         for k, c in self.fx.items():
             c.setChecked(bool(st[k]))
         for w in ws:
@@ -646,11 +673,14 @@ class Main(QMainWindow):
         self.breel.setEnabled(free and edited)
         self.bar.setVisible(not free), self.bcancel.setVisible(not free)
         self.tl.locked = not free                              # kamēr fonā notiek darbs, projektu mainīt nevar: citādi darbs strādātu ar pusmainītiem datiem
-        for w in (self.mode, self.tempo, self.amt, self.strict, self.fxbox, self.rlen, self.rper, *(self.cams.itemAt(i).widget() for i in range(self.cams.count())),
+        for w in (self.mode, self.tempo, self.amt, self.backs, self.strict, self.fxbox, self.rlen, self.rper, *(self.cams.itemAt(i).widget() for i in range(self.cams.count())),
                   *(lay.itemAt(i).widget() for lay in (self.secs, self.shot) for i in range(lay.count()))):
             if w:
                 w.setEnabled(free)
         self.fx["smart"].setEnabled(free and self.cv_ok)
+        self.backs_state()
+        if free:
+            self.bskip.hide()
         self.bsync.setObjectName("go" if not synced else "")
         self.bedit.setObjectName("go" if synced and not edited else "")
         for b in (self.bsync, self.bedit):
@@ -684,7 +714,7 @@ class Main(QMainWindow):
             return
         self.player.pause()
         self.job = j = Job(fn, self)
-        j.progress.connect(lambda f, m: (self.bar.setValue(int(f * 1000)), self.say(m)))
+        j.progress.connect(lambda f, m: (self.bar.setValue(int(f * 1000)), self.say(m), self.bskip.setVisible(j.stop.skippable and not j.stop.skip)))
 
         def end(res, err=None):
             self.job = None
@@ -745,9 +775,14 @@ class Main(QMainWindow):
             hb.addWidget(q), hb.addWidget(fq, 1)
             g.addLayout(hb, 2, 1, 1, 2)
             bad = [s for s in c.segs if s.note and not s.ok]
-            t = QLabel(f"Faili: {len(c.segs)}" + (", galvenā (tās skaņa)" if i == 0 else "") + (f" · ⚠ {len(bad)} nav salikti" if bad else ""))
+            done = [s for s in P.sections if s["shots"] and str(i) in (s.get("cams") or {})]
+            back = bool(done) and 2 * sum(i in s.get("behind", ()) for s in done) >= len(done)      # ko programma secinājusi pēdējā montāžā
+            t = QLabel(f"Faili: {len(c.segs)}" + (", galvenā (tās skaņa)" if i == 0 else "") + (" · rāda no aizmugures" if back else "") +
+                       (f" · ⚠ {len(bad)} nav salikti" if bad else ""))
             t.setObjectName("dim")
-            t.setToolTip("\n".join(f"{Path(s.path).name}: {skats.tc(s.start) + ' · ' if s.ok else ''}{s.note or 'vēl nav sinhronizēts'}" for s in c.segs))
+            t.setToolTip("\n".join(f"{Path(s.path).name}: {skats.tc(s.start) + ' · ' if s.ok else ''}{s.note or 'vēl nav sinhronizēts'}" for s in c.segs) +
+                         ("\n\nProgramma secināja: šī kamera galvenokārt rāda cilvēkus no aizmugures. Cik bieži tādus kadrus rādīt, nosaka “Kadri no aizmugures” "
+                          "(zem “Efektu stiprums”)." if back else ""))
             if bad:
                 t.setStyleSheet("color: #ff8a65;")
             g.addWidget(t, 3, 1, 1, 2)
@@ -1016,11 +1051,14 @@ class Main(QMainWindow):
         sz, ql = size.currentData(), q.currentIndex()
         total = sum(j[2] - j[1] for _, js, _ in files for j in js)
 
+        black = []
+
         def go(progress, stop):
             done = 0
             for path, jobs, vert in files:
                 n = sum(j[2] - j[1] for j in jobs)
                 rendere.render(P, jobs, path, lambda f, m, d=done, n=n: progress((d + f * n) / total, m), stop, size=None if vert else sz, vertical=vert, quality=ql)
+                black.extend(f"{path.name}: {skats.tc(P.t(a))} – {skats.tc(P.t(b))} (laika līnijā)" for a, b in rendere.BLACK)
                 done += n
             if konc and mode == "all" and songs:
                 (out / "YouTube nodalas.txt").write_text(montaza.chapters(P), encoding="utf-8")
@@ -1028,6 +1066,9 @@ class Main(QMainWindow):
 
         def done(n):
             self.say(f"Saglabāti {n} video: {out}")
+            if black:
+                QMessageBox.warning(self, riki.NAME, f"{len(black)} vietās video iznāca melns, lai gan kamerā bilde ir:\n\n" + "\n".join(black[:10]) +
+                                    f"\n\nNoskaties šīs vietas. Sīkāk kļūdu žurnālā:\n{riki.log_path()}")
             if QMessageBox.information(self, riki.NAME, f"Gatavs! Saglabāti {n} video mapē:\n{out}", QMessageBox.Open | QMessageBox.Ok) == QMessageBox.Open:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
         self.run(go, done, "Video saglabāšana")
@@ -1581,7 +1622,7 @@ def main():
     threading.excepthook = lambda a: crash(a.exc_type, a.exc_value, a.exc_traceback)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(STYLE.replace("KEKSIS", skats.tick()))
     w = Main()
     w.showMaximized()                                          # arī 1366x768 ekrānā viss ir redzams uzreiz
     for a in sys.argv[1:]:

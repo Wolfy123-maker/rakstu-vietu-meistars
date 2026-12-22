@@ -99,6 +99,23 @@ def icon(name):
     return ic
 
 
+def tick():
+    """Ķeksīša bilde izvēles rūtiņām (stila lapai vajag failu). Atgriež ceļu ar / zīmēm."""
+    f = riki.data_dir() / "keksis.png"
+    try:
+        im = QImage(36, 36, QImage.Format_ARGB32)
+        im.fill(Qt.transparent)
+        p = QPainter(im)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#14161a"), 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(8, 19), QPointF(15, 26), QPointF(28, 10)])
+        p.end()
+        im.save(str(f))
+    except Exception:
+        riki.log_exc()
+    return f.as_posix()
+
+
 class Composer:
     """Zīmē gatavo kadru f tieši tā, kā to darīs gala video."""
     def __init__(self, proj):

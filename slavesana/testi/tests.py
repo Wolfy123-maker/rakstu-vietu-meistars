@@ -1,6 +1,7 @@
 """Pilna pārbaude ar mākslīgām kamerām, kuru īstās nobīdes ir zināmas:  python testi/tests.py [mape] [daļa]
-Daļas: analize (pirmā), pēc tam var reizē: viena, kadri, efekti, reels, izgriezt, sejas, vadiba, lecieni, hd, dazadi. Bez daļas - viss pēc kārtas.
-"sejas" vajag opencv-python-headless un scikit-image (no tā ir fotogrāfija ar seju).
+Daļas: analize (pirmā), pēc tam var reizē: viena, kadri, efekti, reels, izgriezt, sejas, cilveki, vadiba, lecieni, hd, dazadi. Bez daļas - viss pēc kārtas.
+"sejas" vajag opencv-python-headless un scikit-image (no tā ir fotogrāfija ar seju). "cilveki" vajag opencv-python-headless, fotogrāfijas ar cilvēkiem
+(mape SLAV_FOTO; noklusējums: izpete-poza/img blakus testa mapei) un modeļus (mape SLAV_MODELI vai lejupielāde pirmajā reizē).
 Katrā kamerā kadra augšā ir laika līnijas laiks kā 16 bitu svītrkods, tāpēc gala video var pārbaudīt kadru pa kadram."""
 import os, subprocess, sys, tempfile, wave
 from pathlib import Path
@@ -613,6 +614,403 @@ def lecieni():
         video.faces = real
 
 
+# zināmās atbildes fotogrāfijās (izpētes mape izpete-poza/img): F no priekšpuses, B no aizmugures; cipari: cilvēka vidus x un y procentos
+# kadrā, kurā fotogrāfija ielikta 960x540. Tikai skaidri gadījumi; sānskati un neskaidrie nav iekļauti.
+FOTO = {"aic1": "F2852 F4450 F7361", "alpha_1": "F9262 F1661 F4452", "alpha_2": "F8048 F6350 F4851 F3352 F2054", "alpha_3": "F5161 F3961 B8565 B1747 F6547",
+        "bus": "F3660 F4457", "crowd_103319": "F5047 F5559", "crowd_106848": "F6346", "mmpose_000000000785": "F5950", "mmpose_000000040083": "F6266",
+        "mmpose_000000196141": "B5152 B7972 F8436", "mmpose_000000197388": "F7856 F4150 F8743 F1041", "mp_portrait": "F4852", "mp_pose": "F5166",
+        "mpii_004645041": "F6264", "mpii_005808361": "F7555 B3851", "mpii_051423444": "B7463", "ochuman1": "F6251 F4652 F3555",
+        "ochuman2": "F4757 F5558 F3150 F7045", "op_000000000192": "F5062 B6177", "op_000000000241": "F4950 F3867 F5962", "op_000000000294": "F3457",
+        "op_000000000328": "F6656 F4757 F3150", "op_000000000395": "F5162 F2360", "op_000000000428": "F6353", "op_000000000459": "F5055",
+        "op_000000000536": "F3560 F4961 F7469", "op_000000000544": "B4876", "op_000000000564": "F5474", "op_000000000569": "B2972",
+        "op_000000000623": "F5850", "zidane": "F7452 F4163"}
+
+
+def cilveki():
+    """Cilvēki kadrā: no priekšpuses vai no aizmugures (īstas fotogrāfijas), kamera "no aizmugures" montāžā (izdomāti cilvēki), rezerves ceļi."""
+    import time, cv2
+    src = Path(os.environ.get("SLAV_FOTO") or D.parent / "izpete-poza" / "img")
+    assert (src / "aic1.jpg").exists(), f"nav fotogrāfiju mapes {src} (var norādīt ar SLAV_FOTO)"
+
+    def frame(name, w=video.PW, h=video.PH):
+        im = cv2.imread(str(src / f"{name}.jpg"))
+        k = min(w / im.shape[1], h / im.shape[0])
+        r = cv2.resize(im, (int(im.shape[1] * k), int(im.shape[0] * k)), interpolation=cv2.INTER_AREA)
+        c = np.zeros((h, w, 3), np.uint8)
+        y, x = (h - r.shape[0]) // 2, (w - r.shape[1]) // 2
+        c[y:y + r.shape[0], x:x + r.shape[1]] = r
+        return c
+    # (a) skats uz īstām fotogrāfijām: analīzes funkcija tieši
+    for k in video.MODELS:
+        print("modelis:", video._model(k, lambda m: None, stop))
+    an = video.analyzer()
+    assert an, "cilvēku atpazīšana nav pieejama (OpenCV vai modeļi)"
+
+    def score(an, names=FOTO):
+        C, ms = {}, []
+        for name in names:
+            t0 = time.perf_counter()
+            n, nf, P = an(frame(name))
+            ms.append(1000 * (time.perf_counter() - t0))
+            for v in FOTO[name].split():
+                x, y = int(v[1:3]) / 100, int(v[3:5]) / 100
+                hit = [r for r in P if r[3] > 0 and r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3]]
+                got = "-" if not hit else "?FBS"[int(min(hit, key=lambda r: abs(r[0] + r[2] / 2 - x) + abs(r[1] + r[3] / 2 - y))[4])]
+                C[v[0] + got] = C.get(v[0] + got, 0) + 1
+        return C, float(np.median(ms))
+    C, ms = score(an)
+    nF, nB = sum(v for k, v in C.items() if k[0] == "F"), sum(v for k, v in C.items() if k[0] == "B")
+    print(f"fotogrāfijas ({len(FOTO)}, cilvēki {nF + nB}): no priekšpuses pareizi {C.get('FF', 0)}/{nF}, no aizmugures pareizi {C.get('BB', 0)}/{nB}; "
+          f"kļūdaini “no aizmugures” {C.get('FB', 0)}, kļūdaini “no priekšpuses” {C.get('BF', 0)}; viss: {dict(sorted(C.items()))} "
+          f"(- nav starp {video.PK} lielākajiem, ? nezināms, S sānskats); {ms:.0f} ms uz kadru ar seju meklēšanu, viens kodols, {video.backend}")
+    assert C.get("FB", 0) == 0 and C.get("BF", 0) == 0 and C.get("BB", 0) >= nB - 2 and C.get("FF", 0) >= .9 * nF
+    n, nf, P = an(frame("mmdet_demo"))
+    assert n == 0 and nf == 0 and not P.any(), "tukšā kadrā (parks ar solu) cilvēku nav"
+    n, nf, P = an(frame("op_000000000544"))
+    assert n >= 3 and nf >= 5, "pilna tribīne: daudz seju"
+    # tikai pēc sejām (bez pozas modeļa): piesardzīgi - neviens netiek nosaukts par "no aizmugures"
+    C0, _ = score(video.analyzer(pose=False))
+    print(f"bez pozas modeļa (tikai sejas): no priekšpuses {C0.get('FF', 0)}/{nF}, nezināms {C0.get('F?', 0) + C0.get('B?', 0)}, no aizmugures {C0.get('BB', 0)}/{nB}")
+    assert not any(k[1] == "B" for k in C0) and C0.get("FF", 0) >= .7 * nF
+    # (a2) tas pats caur mazajām kopijām un kešu: kamera ar cilvēkiem no priekšpuses, kamera no aizmugures (zāle), kamera bez cilvēkiem
+    sets = {"prieksa": ["alpha_2", "ochuman1", "op_000000000536", "mp_portrait", "op_000000000328", "crowd_103319", "op_000000000241", "mmdet_demo"],
+            "aizmugure": ["mpii_051423444", "mmpose_000000196141", "op_000000000569", "op_000000000544", "alpha_3", "mpii_051423444", "op_000000000192", "op_000000000569"],
+            "tukss": ["mmdet_demo"] * 8}
+    L = 32
+    p = M.Project()
+    for name, ph in sets.items():
+        clip = D / f"cilv_{name}.mp4"
+        if not clip.exists():
+            q = subprocess.Popen([riki.ffmpeg(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", "1280x720", "-r", str(FPS), "-i", "-",
+                                  "-f", "lavfi", "-i", f"sine=f=330:d={L}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
+                                  "-c:a", "aac", "-shortest", str(clip)], stdin=subprocess.PIPE)
+            for x in ph:
+                q.stdin.write(frame(x, 1280, 720).tobytes() * (4 * FPS))
+            q.stdin.close()
+            q.wait()
+        q = riki.probe(clip)
+        p.cams.append(M.Cam(name, M.HALL if name == "aizmugure" else M.SOLO, [M.Seg(clip, 0.0, q["len"], w=q["w"], h=q["h"], audio=True, ok=True, fps=q["fps"])]))
+    p.size, p.length = (960, 540), L
+    p.sections = [montaza.section(p, "Cilvēki", "song", 0, L)]
+    p.set.update(fade_black=False, color=False, gopro=False)
+    video.prepare(p, say, stop)
+    dirs = [video._dir(c.segs[0].path, p.fps) for c in p.cams]
+    for d in dirs:
+        (d / "0.cilveki.npz").unlink(missing_ok=True)
+    video.find_faces(p, say, stop)
+    assert not (dirs[1] / "0.sejas.npz").exists(), "zāles kamerai seju kešs paliek neaiztikts"
+    mt = (dirs[0] / "0.sejas.npz").stat().st_mtime_ns
+    said = []
+    t0 = time.time()
+    n = video.find_people(p, lambda f, m: said.append(m), stop, workers=1)
+    dt = time.time() - t0
+    print(f"cilvēku meklēšana: {n} kadri, {1000 * dt / n:.0f} ms uz kadru (viens kodols, ar nolasīšanu, {video.backend}); stunda vienas kameras video = "
+          f"ap {dt / n * 3600 / (video.PSTEP * 12 / FPS) / 60:.1f} min; pēdējais teksts: “{said[-1]}”")
+    assert not video.people_problem and n >= 3 * L / 2 - 6 and "cilvēki" in said[-1]
+    mp = [(d / "0.cilveki.npz").stat().st_mtime_ns for d in dirs]
+    assert video.find_people(p, say, stop) == 0 and [(d / "0.cilveki.npz").stat().st_mtime_ns for d in dirs] == mp, "gatavs gabals nav jāskata otrreiz"
+    assert (dirs[0] / "0.sejas.npz").stat().st_mtime_ns == mt and not (dirs[1] / "0.sejas.npz").exists() and not video.needed(p)
+    T, N, P = video.people(p, p.cams[0], 0, L)
+    Tf, Ff = video.faces(p, p.cams[0], 0, L)
+    assert len(T) and np.abs(T[:, None] - Tf[None]).min(1).max() < .01, "cilvēki meklēti tajos pašos brīžos, kur sejas"
+    pp = {c.name: montaza.People(*video.people(p, c, 0, L)) for c in p.cams}
+    for k, v in pp.items():
+        print(f"kamera “{k}”: no aizmugures {v.back:.0%}, tukšs {v.empty:.0%}, secinājums: {v.text() or 'nekā īpaša'}")
+    a, b, c = pp.values()
+    assert not a.behind and a.back < .1 and b.behind and b.back > .6 and not c.behind and c.empty > .95 and a.empty < .2
+    assert a.gone(29, 32) > .9 and a.gone(4, 24) == 0 and b.backs(0, 4) > .5 and a.backs(0, 24) < .1 and a.backs(40, 50) is None
+    montaza.edit_all(p, say, stop)
+    sec = p.sections[0]
+    print(sec["info"], sec["cams"], "no aizmugures:", sec["behind"])
+    assert sec["behind"] == [1] and "galvenokārt rāda cilvēkus no aizmugures" in sec["cams"]["1"] and "aizmugures" not in sec["cams"]["0"] and "nav cilvēku" in sec["cams"]["2"]
+    p.set["backs"] = 0
+    au, _ = montaza.main_audio(p)
+    montaza.edit_section(p, sec, au)
+    assert not any(x["cam"] == 1 for x in sec["shots"]), "nerādīt: īstā kamera no aizmugures montāžā neparādās"
+    pc = p
+    # (b) montāža ar izdomātiem cilvēkiem: viena kamera ir "no aizmugures"
+    p = M.Project.load(D / "tests.slav")
+    au, _ = montaza.main_audio(p)
+    songs = [s for s in p.sections if s["kind"] == "song"]
+    real, back, away = video.people, 2, None
+
+    def fake(proj, cam, S, E):
+        """Katrā kamerā viens liels cilvēks; kamerā `back` - ar muguru. `away`: (kamera, no, līdz) - tur kadrs tukšs."""
+        ci, s = proj.cams.index(cam), cam.segs[0]
+        T = np.arange(max(S, s.start), min(E, s.end), 1.92)
+        N, P = np.full((len(T), 2), (2, 1), np.int16), np.zeros((len(T), video.PK, 6), np.float32)
+        P[:, 0] = (.3, .2, .25, .7, video.BACK if ci == back else video.FRONT, .9)
+        if away and away[0] == ci:
+            x = (T > away[1]) & (T < away[2])
+            N[x], P[x] = 0, 0
+        return T, N, P
+
+    def go(backs, seeds=range(1, 7), check=True, secs=None):
+        """Dziesmas ar 6 variantiem: katras kameras laika daļa; pārbauda arī, ka kamera no aizmugures neatkārtojas par ātru."""
+        p.set["backs"] = backs
+        tm, snap = [0] * len(p.cams), []
+        for seed in seeds:
+            for s in secs or p.sections:
+                montaza.edit_section(p, s, au, seed)
+                _sound(p, s)
+                assert not _shaky(p), "kratīgs kadrs izmantots"
+                sh = s["shots"]
+                assert len(sh) < 2 or sh[-1]["b"] - sh[-1]["a"] >= FPS - 1, ("posma beigās kadrs īsāks par sekundi (zibsnis)", backs, seed, sh[-2:])
+                if s["kind"] != "song":
+                    continue
+                sh = s["shots"]
+                snap.append([(x["a"], x["b"], x["cam"]) for x in sh])
+                assert all(x["cam"] != y["cam"] for x, y in zip(sh, sh[1:])), "viena kamera divreiz pēc kārtas"
+                for x in sh:
+                    tm[x["cam"]] += x["b"] - x["a"]
+                at = [(i, x) for i, x in enumerate(sh) if x["cam"] == back]
+                if check and backs and back is not None:
+                    n, sec, cap = montaza.BACKS[backs]
+                    assert s["behind"] == [back] and "no aizmugures" in s["cams"][str(back)]
+                    for (i, x), (j, y) in zip(at, at[1:]):
+                        assert j - i >= 2 and y["a"] - x["b"] >= sec * FPS - 1, ("kamera no aizmugures atkārtojas par ātru", backs, i, j, p.t(x["b"]), p.t(y["a"]))
+                    if backs == 1:
+                        assert all(x["b"] - x["a"] <= 3.5 * FPS + 13 or x["warn"] for i, x in at), "reti: tikai īsi kadri"
+        return [v / sum(tm) for v in tm], snap
+    video.people = lambda *a: (np.zeros(0), np.zeros((0, 2), np.int16), np.zeros((0, video.PK, 6), np.float32))
+    try:
+        base = [go(b, check=False) for b in (0, 1, 2)]
+        assert base[0] == base[1] == base[2] and not any(s["behind"] for s in p.sections), "bez cilvēku mērījumiem slēdzis neko nemaina"
+        print("bez cilvēku mērījumiem: kameru laiks", [f"{v:.0%}" for v in base[1][0]], "(slēdzis “Kadri no aizmugures” neko nemaina)")
+        video.people = fake
+        for back in (2, 1, 0):
+            r = [go(b) for b in (0, 1, 2)]
+            sh = [x[0][back] for x in r]
+            print(f"kamera no aizmugures “{p.cams[back].name}”: laiks nerādīt {sh[0]:.1%}, reti {sh[1]:.1%}, normāli {sh[2]:.1%} (bez mērījumiem {base[1][0][back]:.0%})")
+            assert sh[0] == 0 and 0 < sh[1] <= .08 and sh[1] < .5 * sh[2] and sh[2] <= base[1][0][back] + .02
+            assert go(1)[1] == r[1][1], "tie paši iestatījumi un variants: tā pati montāža"
+        # posma sākumā filmē tikai kamera no aizmugures (1. kamera): tā paliek tikai, līdz sāk filmēt cita (7,32 s), nevis vēl 8-12 s
+        back = 0
+        for b in (0, 1):
+            go(b, [1, 2], check=False)
+            sh = p.sections[0]["shots"]
+            assert p.sections[0]["kind"] != "song" and sh[0]["cam"] == 0 and all(p.t(x["b"]) < 10.5 for x in sh if x["cam"] == 0), (b, sh)
+        # tikai divas kameras, viena no aizmugures: tā atgriežas arī vēlāk (nevis vienreiz uz visu dziesmu), un otra nestāv pusi dziesmas;
+        # ja vienīgā kamera no priekšpuses ir kratīga (2. kamera 60.-75. s), tad labāk mierīgs kadrs no aizmugures - arī ar "nerādīt"
+        for off, back in ((0, 2), (2, 0), (1, 0), (2, 1)):
+            role, p.cams[off].role = p.cams[off].role, M.OFF
+            txt = []
+            for b in (0, 1, 2):
+                tm, snap = go(b, range(1, 4), check=False, secs=songs)             # bez 1. kameras runas posmos vietām nefilmē neviena
+                for sh in snap:
+                    L, at = sh[-1][1] - sh[0][0], [x for x in sh if x[2] == back]
+                    assert not any(x[2] == off for x in sh)
+                    if b:
+                        assert len(at) > 1 and max(x[1] - x[0] for x in sh) <= .5 * L, ("divas kameras: viena stāv par ilgu", off, back, b, len(at), sh)
+                    elif off + back == 2 and sh[0][0] < 60 * FPS:      # no priekšpuses filmē tikai 2. kamera, un šajā dziesmā tā brīdi ir kratīga
+                        assert at and all(x[0] >= 57 * FPS and x[1] <= 79 * FPS for x in at), ("nerādīt: no aizmugures tikai kratīgajā vietā", at)
+                    else:
+                        assert not at
+                txt.append(f"{len(snap[0])} un {len(snap[1])} kadri, no aizmugures {tm[back]:.0%}")
+            print(f"divas kameras (bez “{p.cams[off].name}”), no aizmugures “{p.cams[back].name}”: nerādīt {txt[0]}; reti {txt[1]}; normāli {txt[2]}")
+            p.cams[off].role = role
+        back, away = None, (0, 40, 60)
+        full = go(1)[1]
+        cnt = lambda snap: sum(max(0, min(b, 60 * FPS) - max(a, 40 * FPS)) for sh in snap for a, b, c in sh if c == 0) / FPS / 6
+        away = None
+        print(f"tukšs kadrs 1. kamerā (40.-60. s): tās laiks tur {cnt(go(1)[1]):.1f} s ar cilvēkiem -> {cnt(full):.1f} s, kad kadrs tukšs (vidēji variantā)")
+        assert cnt(full) < .7 * cnt(go(1)[1])
+    finally:
+        video.people = real
+    q = M.Project.load(D / "tests.slav")                        # iestatījums saglabājas; vecam projektam - "reti"
+    q.set["backs"] = 0
+    q.save(D / "cilveki.slav")
+    assert M.Project.load(D / "cilveki.slav").set["backs"] == 0 and M.DEFAULTS["backs"] == 1
+    import json
+    d = json.loads((D / "cilveki.slav").read_text(encoding="utf-8"))
+    d["set"].pop("backs")
+    for s in d["sections"]:
+        s.pop("behind", None)
+    (D / "cilveki_vecs.slav").write_text(json.dumps(d), encoding="utf-8")
+    assert M.Project.load(D / "cilveki_vecs.slav").set["backs"] == 1
+    # (c) rezerves ceļi: bez onnxruntime (rēķina OpenCV), bez OpenCV, bez modeļiem un interneta, bojāta lejupielāde
+    ort, sys.modules["onnxruntime"] = sys.modules.get("onnxruntime"), None
+    try:
+        an2 = video.analyzer()
+        few = ["alpha_3", "mpii_051423444", "ochuman1", "mmpose_000000196141"]
+        if an2:
+            C2, ms2 = score(an2, few)
+            print(f"bez onnxruntime: rēķina {video.backend}, {ms2:.0f} ms uz kadru; atbildes tās pašas: {C2 == score(an, few)[0]}")
+            assert video.backend == "OpenCV" and C2 == score(an, few)[0]
+        else:
+            print("bez onnxruntime: šī OpenCV versija modeļus neielādē, cilvēku atpazīšana tad vienkārši nenotiek")
+    finally:
+        sys.modules.pop("onnxruntime")
+        if ort:
+            sys.modules["onnxruntime"] = ort
+    p = M.Project()
+    clip = D / "cilv_prieksa.mp4"
+    q = riki.probe(clip)
+    p.cams = [M.Cam("prieksa", M.SOLO, [M.Seg(clip, 0.0, q["len"], w=q["w"], h=q["h"], audio=True, ok=True, fps=q["fps"])])]
+    p.size, p.length, p.sections = (960, 540), L, [montaza.section(p, "Cilvēki", "song", 0, L)]
+    p.set.update(fade_black=False, color=False, gopro=False)
+    f = dirs[0] / "0.cilveki.npz"
+    keep, mod, cv = f.read_bytes(), dict(video.MODELS), sys.modules.get("cv2")
+    try:
+        f.unlink()
+        sys.modules["cv2"] = None
+        assert video.find_people(p, say, stop) == 0 and "OpenCV" in video.people_problem and not f.exists()
+        sys.modules["cv2"] = cv
+        video.MODELS = {k: (f"nav_{k}.onnx", (D / "nav_tada").as_uri(), v[2], v[3]) for k, v in mod.items()}
+        for k in mod:
+            (riki.data_dir() / f"modelis_{k}.megin").unlink(missing_ok=True)
+        note = montaza.edit_all(p, say, stop)
+        print("bez modeļiem un bez lejupielādes:", note)
+        assert "Cilvēku atpazīšana" in note and not f.exists() and p.sections[0]["shots"] and p.sections[0]["behind"] == [] and video.analyzer() is None
+        assert video.find_people(p, say, stop) == 0 and "pēc stundas" in video.people_problem, "neizdevusies lejupielāde netiek mēģināta katru reizi"
+    finally:
+        sys.modules["cv2"], video.MODELS = cv, mod
+        for k in mod:
+            (riki.data_dir() / f"modelis_{k}.megin").unlink(missing_ok=True)
+        f.write_bytes(keep)
+    # pozas modelis neielādējas (OpenCV 4 bez onnxruntime): cilvēkus meklē bez tā un pasaka, ko darīt; kad tas atkal strādā, gabalu apskata vēlreiz
+    import hashlib, shutil, threading, socket
+    net = video._net
+
+    def nopose(path):
+        if "movenet" in str(path):
+            raise RuntimeError("GatherND")
+        return net(path)
+    keep = f.read_bytes()
+    try:
+        video._net = nopose
+        an3 = video.analyzer()
+        assert an3 and not an3.pose and an3(frame("mpii_051423444"))[2][0, 4] != video.BACK
+        f.unlink()
+        (riki.data_dir() / "onnxruntime.megin").write_text("x")
+        assert video.find_people(p, say, stop) > 0 and video.people_problem == video.NO_POSE and not np.load(f)["pose"]
+        assert not (riki.data_dir() / "onnxruntime.megin").exists(), "lai .bat nākamreiz mēģina uzstādīt onnxruntime uzreiz"
+        assert video.find_people(p, say, stop) == 0 and video.people_problem == "", "kamēr pozas modeļa nav, otrreiz neskatās un nebrēc"
+        assert not montaza.People(*video.people(p, p.cams[0], 0, L)).behind
+    finally:
+        video._net = net
+    assert video.find_people(p, say, stop) > 0 and video.people_problem == "" and np.load(f)["pose"], "pozas modelis atkal ir: apskata vēlreiz"
+    with np.load(f) as z:
+        old = {k: z[k] for k in ("t", "n", "p")}
+    np.savez(f.with_name("x.npz"), **old)                         # iepriekšējās versijas fails (bez "pose"): paliek, kā ir
+    f.with_name("x.npz").replace(f)
+    assert video.find_people(p, say, stop) == 0 and video.has_people(p)
+    f.write_bytes(keep)
+    print("bez pozas modeļa:", video.NO_POSE)
+    # kļūda vienā gabalā pārējos neaptur; bojāta mazā kopija; "Izlaist"
+    fs = [d / "0.cilveki.npz" for d in dirs]
+    keeps, real_p, cnt = [x.read_bytes() for x in fs], video._people, []
+
+    def flaky(*a):
+        cnt.append(1)
+        if len(cnt) == 1:
+            raise PermissionError("aizņemts")
+        return real_p(*a)
+    try:
+        for x in fs:
+            x.unlink()
+        video._people = flaky
+        n = video.find_people(pc, say, stop, workers=1)
+        assert n > 0 and sum(x.exists() for x in fs) == 2 and "1 no 3" in video.people_problem and "PermissionError" in video.people_problem, video.people_problem
+        print("kļūda vienā gabalā:", video.people_problem)
+        video._people = real_p
+        assert video.find_people(pc, say, stop, workers=1) > 0 and all(x.exists() for x in fs) and not video.people_problem
+        mp4 = dirs[2] / "0.mp4"
+        whole = mp4.read_bytes()
+        try:
+            fs[2].unlink()
+            mp4.write_bytes(whole[:len(whole) // 2])
+            assert video.find_people(pc, say, stop) == 0 and not video.people_problem and len(np.load(fs[2])["t"]) == 0
+            assert video.find_people(pc, say, stop) == 0 and "Mazā kopija ir bojāta" in riki.log_path().read_text(encoding="utf-8")
+        finally:
+            mp4.write_bytes(whole)
+        for x in fs:
+            x.unlink()
+        st2, seen = riki.Stop(), []
+        n = video.find_people(pc, lambda fr, m: (seen.append(st2.skippable), setattr(st2, "skip", True)), st2, workers=1)
+        assert n > 0 and seen == [True] * 3 and not st2.skippable and sum(x.exists() for x in fs) == 1 and "izlaista" in video.people_problem
+        print("izlaist:", video.people_problem)
+    finally:
+        video._people = real_p
+        for x, b in zip(fs, keeps):
+            x.write_bytes(b)
+    # bojāts modeļa fails: blakus programmai to izlaiž, programmas pašas kopiju izdzēš un lejupielādē no jauna
+    sha, env = hashlib.sha256(clip.read_bytes()).hexdigest(), os.environ.get("SLAV_MODELI")
+    own = riki.data_dir() / "modeli" / "parb.bin"
+    try:
+        video.MODELS = {"det": ("parb.bin", clip.as_uri(), sha, 1)}
+        os.environ["SLAV_MODELI"] = str(D / "lejup2")
+        (D / "lejup2").mkdir(exist_ok=True)
+        (D / "lejup2" / "parb.bin").write_bytes(clip.read_bytes()[:-9])
+        own.write_bytes(clip.read_bytes()[:-9] + b"x" * 9)
+        (riki.data_dir() / "modelis_det.megin").unlink(missing_ok=True)
+        try:
+            video._model("det")
+            assert False, "bojāts fails nav derīgs"
+        except FileNotFoundError:
+            assert not own.exists() and (D / "lejup2" / "parb.bin").exists()
+        assert video._model("det", lambda m: None, stop) == own and own.read_bytes() == clip.read_bytes() and video._model("det") == own
+        # gatavo failu brīdi tur cita programma (pretvīruss): mēģina vēlreiz; ja neizdodas pavisam - nākamreiz drīkst uzreiz, nevis pēc stundas
+        own.unlink()
+        (riki.data_dir() / "modelis_det.megin").unlink(missing_ok=True)
+        real_r, tries = os.replace, []
+
+        def busy(a, b):
+            tries.append(1)
+            if len(tries) <= lim:
+                raise PermissionError("aizņemts")
+            return real_r(a, b)
+        try:
+            lim, os.replace = 99, busy
+            try:
+                video._model("det", lambda m: None, stop)
+                assert False
+            except RuntimeError as e:
+                assert "saglabāt" in str(e) and not (riki.data_dir() / "modelis_det.megin").exists() and not own.exists()
+            lim, tries[:] = 1, []
+            assert video._model("det", lambda m: None, stop) == own and len(tries) == 2 and [x.name for x in own.parent.glob("parb*")] == ["parb.bin"]
+        finally:
+            os.replace = real_r
+        print("modeļa fails: bojātu neizmanto un lejupielādē no jauna; aizņemtu failu mēģina vēlreiz")
+    finally:
+        video.MODELS = mod
+        own.unlink(missing_ok=True)
+        shutil.rmtree(D / "lejup2", ignore_errors=True)
+        (riki.data_dir() / "modelis_det.megin").unlink(missing_ok=True)
+        os.environ.pop("SLAV_MODELI") if env is None else os.environ.update(SLAV_MODELI=env)
+    # "Atcelt" lejupielādes laikā nostrādā uzreiz, arī ja serveris neatbild; vecas atliekas tiek izdzēstas
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0)), srv.listen(2)
+    old = D / "lejup" / "kluss.bin.1.tmp"
+    old.parent.mkdir(exist_ok=True)
+    old.write_bytes(b"x")
+    os.utime(old, (time.time() - 2 * 86400,) * 2)
+    st3, np_ = riki.Stop(), os.environ.get("no_proxy")
+    os.environ["no_proxy"] = "127.0.0.1"
+    threading.Timer(.5, st3.cancel).start()
+    t0 = time.time()
+    try:
+        riki.fetch(f"http://127.0.0.1:{srv.getsockname()[1]}/m", D / "lejup" / "kluss.bin", "0" * 64, None, st3)
+        assert False, "jāatceļ"
+    except riki.Cancelled:
+        dt = time.time() - t0
+    finally:
+        os.environ.pop("no_proxy") if np_ is None else os.environ.update(no_proxy=np_)
+    print(f"lejupielāde no servera, kas neatbild: “Atcelt” pēc 0,5 s nostrādā {dt - .5:.2f} s laikā")
+    assert dt < 1.5 and not old.exists()
+    srv.close()
+    time.sleep(.3)
+    got = []
+    riki.fetch(clip.as_uri(), D / "lejup" / "kopija.bin", hashlib.sha256(clip.read_bytes()).hexdigest(), lambda n, tot: got.append(n), stop)
+    assert (D / "lejup" / "kopija.bin").read_bytes() == clip.read_bytes() and got[-1] == clip.stat().st_size
+    try:
+        riki.fetch(clip.as_uri(), D / "lejup" / "slikts.bin", "0" * 64)
+        assert False, "nepareizs fails jānoraida"
+    except RuntimeError as e:
+        assert "bojāts" in str(e) and [x.name for x in (D / "lejup").iterdir() if "kluss" not in x.name] == ["kopija.bin"], "bojāts fails nepaliek"
+    print("lejupielāde: pārbauda SHA-256, bojātu failu neatstāj")
+
+
 def _luma(path):
     """Katra kadra vidējais gaišums (bez svītrkoda rindām augšā)."""
     with av.open(str(path)) as c:
@@ -787,6 +1185,6 @@ def dazadi():
         os.replace, time.sleep = real, nap
 
 
-for f in (globals()[x] for x in (sys.argv[2:] or ["analize", "kadri", "efekti", "reels", "izgriezt", "sejas", "vadiba", "lecieni", "hd", "dazadi"])):
+for f in (globals()[x] for x in (sys.argv[2:] or ["analize", "kadri", "efekti", "reels", "izgriezt", "sejas", "cilveki", "vadiba", "lecieni", "hd", "dazadi"])):
     f()
     print(f"{f.__name__}: KĀRTĪBĀ")

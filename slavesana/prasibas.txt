@@ -3,3 +3,4 @@ numpy
 av
 imageio-ffmpeg
 opencv-python-headless
+onnxruntime
