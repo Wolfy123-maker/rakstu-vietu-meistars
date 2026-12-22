@@ -273,7 +273,7 @@ class Preview(QWidget):
         if not P.length:
             p.setPen(DIM)
             p.setFont(QFont(self.font().family(), 13))
-            p.drawText(self.rect(), Qt.AlignCenter, "Ievelc šeit kameru video failus\n(katras kameras failus atsevišķi)")
+            p.drawText(self.rect(), Qt.AlignCenter, "Ievelc šeit visu kameru video failus")
             return
         if self.comp.draw(p, box, self.player.f, self.vertical):
             return

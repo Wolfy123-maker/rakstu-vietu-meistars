@@ -1,5 +1,6 @@
 """Automātiskā montāža: kadru kvalitāte, montāžas plāns, efekti, Reels brīži (no skriptiem 3, 5 un "Koncerts")."""
 import math, random
+from pathlib import Path
 import numpy as np
 import modelis as M
 import skana, video
@@ -9,6 +10,38 @@ WIN = 0.5
 
 
 # ---------------------------------------------------------------- sinhronizācija un dziesmas
+def sig(s):
+    """Faili ar dažādu mapi, izmēru vai kadru skaitu nav no vienas kameras."""
+    p = Path(s.path)
+    return str(p.parent).lower(), s.w, s.h, tuple(s.fps or ()), p.suffix.lower()
+
+
+def split_cams(proj, anchor=None):
+    """Ja vienā kamerā ir faili, kas filmēti vienlaikus, tās ir dažādas kameras: katra dabū savu vietu."""
+    for ci, c in enumerate(list(proj.cams)):
+        lanes = []
+        for s in sorted([s for s in c.segs if s.ok], key=lambda s: s.start):
+            free = [l for l in lanes if all(min(s.end, x.end) - max(s.start, x.start) < 1 for x in l)]
+            l = next((l for l in free if sig(l[-1]) == sig(s)), free[0] if free else None)
+            if l is None:
+                lanes.append([s])
+            else:
+                l.append(s)
+        if len(lanes) < 2:
+            continue
+        keep = next((l for l in lanes if any(s is anchor for s in l)), None) if ci == 0 else None
+        keep = keep or max(lanes, key=lambda l: sum(s.len for s in l))
+        f0 = Path(c.segs[0].path)
+        moved = [s for l in lanes if l is not keep for s in l]
+        c.segs = [s for s in c.segs if all(s is not m for m in moved)]
+        if c.name in (f0.parent.name, f0.stem) or any(c.name == Path(m.path).stem for m in moved):
+            c.name = Path(keep[0].path).stem
+        for l in lanes:
+            if l is not keep:
+                n = Path(l[0].path).stem
+                proj.cams.append(M.Cam(n, M.guess_role(n, len(proj.cams)), l))
+
+
 def sync(proj, progress, stop):
     """Saliek visus failus uz laika līnijas pēc skaņas. Atgriež pārskatu."""
     items = [(ci, s) for ci, c in enumerate(proj.cams) for s in c.segs]
@@ -35,17 +68,15 @@ def sync(proj, progress, stop):
     anchor.start, anchor.ok, anchor.note = 0.0, True, "galvenā"
     placed = [anchor]
     left = sorted([s for _, s in items if s is not anchor and A[id(s)] is not None], key=lambda s: -s.len)
-    own = {id(s): ci for ci, s in items}
-    same = {id(s): i for i, s in enumerate(sorted(proj.cams[0].segs, key=lambda s: s.path.lower()))}
+    own = {}
 
     def grow():
+        """Salīdzina arī vienas kameras failus savā starpā: ja tie skan vienlaikus, tās ir dažādas kameras (split_cams)."""
         moved = True
         while left and moved:
             moved = False
             for s in list(left):
                 for p in sorted(placed, key=lambda p: (own[id(p)] != 0, -p.len)):
-                    if own[id(p)] == own[id(s)]:
-                        continue                              # vienas kameras faili nepārklājas
                     stop.check()
                     r = skana.align(A[id(p)], A[id(s)])
                     if r:
@@ -58,13 +89,21 @@ def sync(proj, progress, stop):
                         moved = True
                         progress(.6 + .3 * len(placed) / len(items), f"Sinhronizēju: {len(placed)}/{len(items)}")
                         break
+
+    def regroup():
+        split_cams(proj, anchor)
+        own.clear()
+        own.update({id(s): ci for ci, c in enumerate(proj.cams) for s in c.segs})
+    regroup()
     grow()
+    regroup()
     # 1. kameras turpinājuma faili, kam nav ar ko salīdzināt: tieši aiz iepriekšējā (kamera failus dala bez pārtraukuma)
     again = True
     while again:
         again = False
+        same = {id(s): i for i, s in enumerate(sorted(proj.cams[0].segs, key=lambda s: s.path.lower()))}
         for s in [s for s in left if own[id(s)] == 0]:
-            for p in [p for p in placed if own[id(p)] == 0]:
+            for p in [p for p in placed if own[id(p)] == 0 and sig(p) == sig(s)]:
                 d = same[id(s)] - same[id(p)]
                 if abs(d) == 1:
                     s.start, s.k = (p.end if d == 1 else p.start - s.len), 0.0
@@ -75,7 +114,9 @@ def sync(proj, progress, stop):
                     break
             if again:
                 grow()
+                regroup()
                 break
+    items = [(ci, s) for ci, c in enumerate(proj.cams) for s in c.segs]
     for _, s in items:
         if not s.ok:
             s.note = "nav skaņas" if A[id(s)] is None else "neatradu kopīgu skaņu"

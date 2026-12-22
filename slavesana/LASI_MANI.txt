@@ -6,7 +6,8 @@ PALAIŠANA
 tiek izmantots tā Python. Citādi vajag Python 3.10+; pirmajā reizē .bat pats uzstāda vajadzīgo (vajag internetu).
 
 DARBA GAITA
-1. Ievelc logā kameru failus (katras kameras failus atsevišķi) vai mapi, kurā katrai kamerai ir sava apakšmape.
+1. Ievelc logā visus kameru failus reizē vai mapi ar kameru apakšmapēm. Kurš fails ir kura kamera, programma
+   noskaidro pati pēc skaņas: faili, kas filmēti vienlaikus, kļūst par atsevišķām kamerām.
    Pirmā kamera ir galvenā: tai jāfilmē viss un jābūt ar skaņu. Pults skaņu var pielikt arī vēlāk.
    Kameras nosauc, piem., "1 kam solisti", "2 kam bungas", "4 kam zale": tad lomas tiek uzminētas.
 2. "Sinhronizēt un atrast dziesmas". Pārbaudi dziesmu robežas (pavelc laika līnijā) un nosaukumus.

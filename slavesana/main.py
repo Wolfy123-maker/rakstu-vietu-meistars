@@ -389,7 +389,7 @@ class Main(QMainWindow):
             g.addWidget(t, 2, 1, 1, 2)
             self.cams.addWidget(f)
         if not P.cams:
-            t = QLabel("Ievelc logā kameru failus vai mapi.\nPirmā kamera ir galvenā: tai jāfilmē viss un jābūt ar skaņu.")
+            t = QLabel("Ievelc logā visus kameru failus vai mapi: programma pati saprot, kurš fails ir kura kamera.\nPirmā kamera ir galvenā: tai jāfilmē viss un jābūt ar skaņu.")
             t.setObjectName("dim")
             t.setWordWrap(True)
             self.cams.addWidget(t)
@@ -418,14 +418,20 @@ class Main(QMainWindow):
         if not segs:
             return
         P = self.proj
-        if to is None:
-            if not P.cams:
-                r = Fraction(*segs[0][1]["fps"])
-                P.fps = (r / 2 if r > 32 else r).limit_denominator(1001)
-            name = name or (Path(files[0]).parent.name if len(files) > 1 else Path(files[0]).stem)
-            P.cams.append(M.Cam(name, M.guess_role(name + " " + Path(files[0]).name, len(P.cams))))
-            to = len(P.cams) - 1
-        P.cams[to].segs += [s for s, _ in segs]
+        if to is not None:
+            P.cams[to].segs += [s for s, _ in segs]
+            return self.unsync()
+        if not P.cams:
+            r = Fraction(*segs[0][1]["fps"])
+            P.fps = (r / 2 if r > 32 else r).limit_denominator(1001)
+        groups = {}                                            # dažāda mape, izmērs vai kadru skaits: dažādas kameras
+        for s, _ in segs:
+            groups.setdefault(montaza.sig(s), []).append(s)
+        for k, g in groups.items():
+            f0 = Path(g[0].path)
+            alone = sum(x[0] == k[0] for x in groups) == 1
+            n = (name if len(groups) == 1 else None) or (f0.parent.name if len(g) > 1 and alone else f0.stem)
+            P.cams.append(M.Cam(n, M.guess_role(n + " " + f0.name, len(P.cams)), g))
         self.unsync()
 
     def add_desk(self, files=None):
@@ -498,7 +504,7 @@ class Main(QMainWindow):
     def do_sync(self):
         P = self.proj
         old = next((s.start for s in P.cams[0].segs if s.ok), None) if P.cams else None
-        key = [(c.name, [s.path for s in c.segs]) for c in P.cams[:1]]
+        ncam = len(P.cams)
 
         def go(progress, stop):
             anchor = max((s for s in P.cams[0].segs), key=lambda s: s.len)
@@ -519,7 +525,7 @@ class Main(QMainWindow):
         def done(n):
             self.refresh()
             bad = [Path(s.path).name for c in P.cams for s in c.segs if not s.ok]
-            t = "Kameras saliktas." + ("" if n is None else f" Atrastas {n} dziesmas: pārbaudi robežas un nosaukumus, tad spied “Montēt”." if n
+            t = (f"Faili filmēti vienlaikus, tāpēc sadalīju tos {len(P.cams)} kamerās: pārbaudi lomas. " if len(P.cams) > ncam else "") + "Kameras saliktas." + ("" if n is None else f" Atrastas {n} dziesmas: pārbaudi robežas un nosaukumus, tad spied “Montēt”." if n
                                        else " Dziesmas neatradu: pieliec tās ar pogu “+ Dziesma”.")
             self.say(t)
             if bad:

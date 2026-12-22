@@ -114,6 +114,22 @@ def analize():
     p.save(D / "tests.slav")
 
 
+def viena():
+    """Visi faili iemesti vienā kamerā: jāsadala pa kamerām un jāsaliek pēc skaņas, nevis vienu aiz otra."""
+    p = M.Project()
+    segs = []
+    for n in CAMS:
+        q = riki.probe(D / f"{n}.mp4")
+        segs.append(M.Seg(D / f"{n}.mp4", len=q["len"], w=q["w"], h=q["h"], audio=q["audio"], fps=q["fps"]))
+    p.cams.append(M.Cam(D.name, 0, segs[::-1]))
+    montaza.sync(p, say, stop)
+    got = {Path(c.segs[0].path).stem: round(c.segs[0].start, 3) for c in p.cams}
+    print(len(p.cams), "kameras:", [c.name for c in p.cams], got)
+    assert len(p.cams) == 3 and all(len(c.segs) == 1 and c.segs[0].ok for c in p.cams)
+    assert p.cams[0].name == "1 kam solisti" and all(abs(got[n] - v[0]) < .02 for n, v in CAMS.items())
+    assert montaza.find_sections(p) == 2
+
+
 def kadri():
     p = M.Project.load(D / "tests.slav")
     # kadru precizitāte: efekti izslēgti, jo svītrkods jālasa no vietas
