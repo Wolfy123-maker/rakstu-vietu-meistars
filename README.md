@@ -4,6 +4,9 @@ Programma svētrunas ierakstam izveido latvisku transkriptu, atrod Bībeles raks
 
 Šajā repozitorijā ir tikai programmas mape `app`. Pilnajai programmai vajag arī modeļus, Python un Bībeles tekstus (ap 10 GB), kas šeit netiek publicēti.
 
+## Slavēšanas meistars
+Mapē `slavesana` ir atsevišķa programma: automātiska vairāku kameru slavēšanas un koncertu montāža bez VEGAS (sinhronizācija pēc skaņas, dziesmu atrašana, montāža mūzikas ritmā, gatavs MP4). Skat. `slavesana/LASI_MANI.txt`.
+
 ## Instalētājs
 ```
 python riki/buvet_instalatoru.py ["D:\Rakstu_vietu_meistars v2"]

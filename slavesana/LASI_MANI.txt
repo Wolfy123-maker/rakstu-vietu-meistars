@@ -1,0 +1,27 @@
+SLAVĒŠANAS MEISTARS
+Automātiska vairāku kameru slavēšanas un koncertu montāža bez VEGAS.
+
+PALAIŠANA
+"Slavesanas meistars.bat". Ja mape "slavesana" ir Rakstu vietu meistara mapē (blakus "app" un "python"),
+tiek izmantots tā Python. Citādi vajag Python 3.10+; pirmajā reizē .bat pats uzstāda vajadzīgo (vajag internetu).
+
+DARBA GAITA
+1. Ievelc logā kameru failus (katras kameras failus atsevišķi) vai mapi, kurā katrai kamerai ir sava apakšmape.
+   Pirmā kamera ir galvenā: tai jāfilmē viss un jābūt ar skaņu. Pults skaņu var pielikt arī vēlāk.
+   Kameras nosauc, piem., "1 kam solisti", "2 kam bungas", "4 kam zale": tad lomas tiek uzminētas.
+2. "Sinhronizēt un atrast dziesmas". Pārbaudi dziesmu robežas (pavelc laika līnijā) un nosaukumus.
+3. "Montēt". Pirmajā reizē tiek sagatavotas mazas video kopijas: tas ir ilgākais solis.
+   Pēc tam viss ir uzreiz: cits variants, cits stils, labojumi.
+4. Noskaties un pielabo:
+   atstarpe - atskaņot      1-9 - nomainīt kameru      S - sagriezt      Delete - izņemt kadru
+   bultiņas uz augšu / leju - griezumi      Ctrl+Z - atsaukt      griezumus un robežas var pavilkt ar peli
+5. "Saglabāt video": katra dziesma savā MP4 (slavēšana) vai viens garš video ar YouTube nodaļām (koncerts).
+   Reels / Shorts: "Atrast labākos brīžus", poga "9:16" parāda vertikālo kadru.
+
+VĀJAM DATORAM
+Montāža un priekšskatījums strādā ar mazajām kopijām, tāpēc 6 kameras nebremzē.
+Oriģinālie faili tiek lasīti tikai divreiz: gatavojot kopijas un saglabājot gala video.
+Pagaidu faili aizņem vietu (ap 1-2 GB uz kameras stundu): Projekts -> Iztīrīt pagaidu failus.
+
+PĀRBAUDE (izstrādātājam)
+python testi/tests.py <mape>      python testi/logs.py <mape>

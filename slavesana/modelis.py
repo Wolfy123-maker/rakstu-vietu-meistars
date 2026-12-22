@@ -1,0 +1,186 @@
+"""Projekts: kameras, posmi (dziesmas / runa), kadri. Laiki posmos un kados ir veseli kadri (int) uz laika līnijas."""
+import copy, json
+from fractions import Fraction
+from pathlib import Path
+
+ROLES = ["Solisti", "Mūziķi", "Zāle", "Neizmantot"]
+SOLO, MUS, HALL, OFF = range(4)
+STYLES = ["Automātiski", "Ātrā", "Lēnā", "Deja", "Runa"]
+EFFECTS = {"": "Nav", "zoom_in": "Lēns pietuvinājums", "zoom_out": "Lēns attālinājums", "pan_l": "Panorāma pa kreisi",
+           "pan_r": "Panorāma pa labi", "close": "Tuvāks kadrs", "mirror": "Spoguļots", "mirror_close": "Spoguļots + tuvāks"}
+TRANS = {"cut": "Griezums", "fade": "Maiga pāreja", "add": "Gaišā pāreja", "flash": "Zibsnis"}
+DEFAULTS = dict(mode="slavesana", strict=0.5, dissolves=True, fade_black=True, slow_zoom=True, long_blend=True, hall_pan=True,
+                slowmo=False, flash=False, light=False, glow=False, contrast=False, gopro=True, color=True, color_amt=1.0, loud=True)
+
+
+class Seg:
+    """Viens fails uz laika līnijas. Faila laiks = off + (t - start) * (1 + k)."""
+    F = ("path", "start", "len", "off", "k", "w", "h", "audio", "ok", "note", "fps")
+
+    def __init__(self, path, start=0.0, len=0.0, off=0.0, k=0.0, w=0, h=0, audio=True, ok=False, note="", fps=None):
+        self.path, self.start, self.len, self.off, self.k = str(path), start, len, off, k
+        self.w, self.h, self.audio, self.ok, self.note, self.fps = w, h, audio, ok, note, fps
+
+    end = property(lambda s: s.start + s.len)
+
+    def src(self, t):
+        return self.off + (t - self.start) * (1 + self.k)
+
+    def json(self):
+        return {f: getattr(self, f) for f in self.F}
+
+
+class Cam:
+    def __init__(self, name, role=0, segs=(), gain=(1, 1, 1)):
+        self.name, self.role, self.segs, self.gain = name, role, list(segs), list(gain)
+
+    def seg(self, t0, t1=None):
+        """Fails, kas nosedz [t0, t1]."""
+        t1 = t0 if t1 is None else t1
+        for s in self.segs:
+            if s.ok and s.start <= t0 + .001 and s.end >= t1 - .001:
+                return s
+        return None
+
+    @property
+    def gopro(self):
+        n = self.name.lower()
+        return "gopro" in n or "go pro" in n or any(Path(s.path).name.lower().startswith(("gx0", "gh0", "gopr", "gp0")) for s in self.segs)
+
+    def json(self):
+        return dict(name=self.name, role=self.role, gain=self.gain, segs=[s.json() for s in self.segs])
+
+
+def guess_role(name, idx):
+    n = name.lower()
+    if any(x in n for x in ("zāl", "zal", "plān", "plan", "draudz", "wide")):
+        return HALL
+    if any(x in n for x in ("bung", "drum", "gopro", "taust", "key", "ģitār", "gitar", "guitar")) or n.startswith(("gx0", "gh0", "gopr")):
+        return MUS
+    if any(x in n for x in ("vok", "solist", "voc")):
+        return SOLO
+    return SOLO if idx == 0 else (SOLO, MUS, HALL)[idx % 3]
+
+
+def shot(a, b, cam, d=0, tr="cut", fx="", warn=False, slow=False, dx=0.0, cx=None):
+    return dict(a=int(a), b=int(b), cam=cam, d=int(d), tr=tr, fx=fx, warn=warn, slow=slow, dx=dx, cx=cx)
+
+
+def pre(d):
+    return d // 2
+
+
+def post(d):
+    return d - d // 2
+
+
+def fix(shots):
+    """Pārejas nedrīkst būt garākas par kadriem, ko tās savieno."""
+    for i, s in enumerate(shots):
+        if i == 0 or s["tr"] == "cut" or s["d"] < 2:
+            s["d"] = 0
+        if s["d"]:
+            p = shots[i - 1]
+            room = min((p["b"] - p["a"]) - post(p["d"]), (s["b"] - s["a"]) - 1)
+            if s["d"] - pre(s["d"]) > room:
+                s["d"] = max(0, 2 * room)
+        if not s["d"]:
+            s["tr"] = "cut"
+    return shots
+
+
+def clip(shots, f0, f1):
+    """Kadri tikai robežās [f0, f1) (kopija). e0/e1: sākotnējais ilgums, lai tuvinājums turpinās no īstās vietas."""
+    out = []
+    for i, s in enumerate(shots):
+        if s["b"] <= f0 or s["a"] >= f1:
+            continue
+        nd = shots[i + 1]["d"] if i + 1 < len(shots) else 0
+        c = dict(s, e0=s["a"] - pre(s["d"]), e1=s["b"] + post(nd), a=max(f0, s["a"]), b=min(f1, s["b"]))
+        out.append(c)
+    return fix(out)
+
+
+def layers(shots, f):
+    """[(kadrs, svars)] kadrā f: viens vai divi (pārejas laikā). Trešais elements: pārejas veids."""
+    lo, hi = 0, len(shots) - 1
+    if hi < 0 or f < shots[0]["a"] or f >= shots[-1]["b"]:
+        return [], None
+    while lo < hi:
+        m = (lo + hi + 1) // 2
+        if shots[m]["a"] <= f:
+            lo = m
+        else:
+            hi = m - 1
+    s = shots[lo]
+    if s["d"] and f < s["a"] + post(s["d"]):
+        p = (f - s["a"] + pre(s["d"])) / s["d"]
+        return [(lo - 1, 1 - p), (lo, p)], s["tr"]
+    if lo + 1 < len(shots):
+        n = shots[lo + 1]
+        if n["d"] and f >= n["a"] - pre(n["d"]):
+            p = (f - n["a"] + pre(n["d"])) / n["d"]
+            return [(lo, 1 - p), (lo + 1, p)], n["tr"]
+    return [(lo, 1.0)], None
+
+
+def rect(s, u, vertical=False):
+    """Redzamā kadra daļa (x0, y0, x1, y1) 0..1 un vai spoguļots; u = 0..1 kadra gaitā. Kopīgs priekšskatījumam un gala video."""
+    fx, z, dx = s["fx"], 1.0, 0.0
+    if fx == "zoom_in":
+        z = 1 - 0.06 * u
+    elif fx == "zoom_out":
+        z = 1 - 0.06 * (1 - u)
+    elif fx in ("pan_l", "pan_r"):
+        z, dx = 0.9, 0.045 * (2 * u - 1) * (1 if fx == "pan_r" else -1)
+    elif fx in ("close", "mirror_close"):
+        z, dx = (0.78 if fx == "close" else 0.85), s.get("dx") or 0.0
+    dx = max(-(1 - z) / 2, min((1 - z) / 2, dx))
+    return 0.5 - z / 2 + dx, 0.5 - z / 2, 0.5 + z / 2 + dx, 0.5 + z / 2, fx.startswith("mirror")
+
+
+class Project:
+    def __init__(self):
+        self.path, self.fps, self.size = None, Fraction(25), (1920, 1080)
+        self.cams, self.desk, self.sections, self.reels = [], [], [], []
+        self.set = dict(DEFAULTS)
+        self.length = 0.0
+
+    def t(self, f):
+        return float(f / self.fps)
+
+    def f(self, t):
+        return round(t * self.fps)
+
+    def section_at(self, f):
+        for i, s in enumerate(self.sections):
+            if s["a"] <= f < s["b"]:
+                return i
+        return None
+
+    def json(self):
+        return dict(slav=1, fps=[self.fps.numerator, self.fps.denominator], size=self.size, length=self.length, set=self.set,
+                    cams=[c.json() for c in self.cams], desk=[s.json() for s in self.desk], sections=self.sections, reels=self.reels)
+
+    def save(self, path=None):
+        p = Path(path or self.path)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.json(), ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(p)
+        self.path = str(p)
+
+    @classmethod
+    def load(cls, path):
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        if d.get("slav") != 1:
+            raise ValueError("Šis nav Slavēšanas meistara projekts.")
+        p = cls()
+        p.path, p.fps, p.size, p.length = str(path), Fraction(*d["fps"]), tuple(d["size"]), d["length"]
+        p.set.update(d["set"])
+        p.cams = [Cam(c["name"], c["role"], [Seg(**s) for s in c["segs"]], c["gain"]) for c in d["cams"]]
+        p.desk = [Seg(**s) for s in d["desk"]]
+        p.sections, p.reels = d["sections"], d["reels"]
+        return p
+
+    def snapshot(self):
+        return copy.deepcopy((self.sections, self.reels))
