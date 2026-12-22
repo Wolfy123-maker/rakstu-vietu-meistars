@@ -1,5 +1,6 @@
-"""Mazās kopijas (proxy) un kadru pārbaude vienā piegājienā; kadru nolasīšana priekšskatījumam; krāsu salīdzināšana."""
-import threading
+"""Mazās kopijas (proxy) un kadru pārbaude vienā piegājienā; seju meklēšana mazajās kopijās; kadru nolasīšana priekšskatījumam; krāsu salīdzināšana."""
+import importlib.util, threading
+from pathlib import Path
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
@@ -7,6 +8,8 @@ import riki
 
 PW, PH, CHUNK = 960, 540, 1500            # mazās kopijas izmērs, kadri vienā gabalā
 SW, SH, SFPS = 80, 45, 10                 # kratīšanās pārbaudei
+FK, DW, DH = 3, 800, 450                  # cik sejas atceras katrā paraugā (lielākās); kadra izmērs seju meklēšanai
+MODEL = Path(__file__).resolve().parent / "sejas.onnx"      # seju meklētājs YuNet (OpenCV Zoo, MIT licence)
 
 
 def _dir(path, fps):
@@ -15,15 +18,15 @@ def _dir(path, fps):
     return d
 
 
-def needed(proj, ranges=None):
-    """Kuri gabali vajadzīgi posmiem: [(fails, gabala nr., garums)] - tikai tie, kas vēl nav gatavi."""
-    out, seen = [], set()
+def _chunks(proj, ranges=None, skip=(3,)):
+    """Visi gabali, kas vajadzīgi posmiem: (fails, gabala nr., keša mape). skip: kameru lomas, kuras nav vajadzīgas."""
+    seen = set()
     if ranges is None:
         ranges = [(proj.t(s["a"]), proj.t(s["b"])) for s in proj.sections]
     cd = CHUNK / proj.fps
     for c in proj.cams:
         for s in c.segs:
-            if not s.ok or c.role == 3:
+            if not s.ok or c.role in skip:
                 continue
             d = _dir(s.path, proj.fps)
             for a, b in ranges:
@@ -34,9 +37,12 @@ def needed(proj, ranges=None):
                     if (s.path, i) in seen or i * cd >= s.off + s.len - .05:
                         continue
                     seen.add((s.path, i))
-                    if not (d / f"{i}.npz").exists():
-                        out.append((s.path, i))
-    return out
+                    yield s.path, i, d
+
+
+def needed(proj, ranges=None):
+    """Kuri gabali vajadzīgi posmiem: [(fails, gabala nr.)] - tikai tie, kas vēl nav gatavi."""
+    return [(p, i) for p, i, d in _chunks(proj, ranges) if not (d / f"{i}.npz").exists()]
 
 
 def _motion(g):
@@ -86,7 +92,7 @@ def _make(path, i, fps, stop):
     g = np.frombuffer(raw, np.uint8)
     g = g[:len(g) // (SW * SH) * SW * SH].reshape(-1, SH, SW)
     m = _motion(g) if len(g) else np.zeros((0, 5), np.float32)
-    tmp.replace(d / f"{i}.mp4")
+    riki.move(tmp, d / f"{i}.mp4", "Mazo video kopiju nevar pārrakstīt: vecā vēl ir atvērta. Aizver un atver programmu no jauna, tad spied “Montēt” vēlreiz.")
     np.savez(d / f"{i}.tmp.npz", m=m)
     (d / f"{i}.tmp.npz").replace(d / f"{i}.npz")
 
@@ -134,6 +140,157 @@ def features(proj, cam, S, E):
             F.append(m[ok])
     if not T:
         return np.zeros(0), np.zeros((0, 5))
+    T, F = np.concatenate(T), np.concatenate(F)
+    o = np.argsort(T, kind="stable")
+    return T[o], F[o]
+
+
+# ---------------------------------------------------------------- sejas ("gudrā kadrēšana")
+def faces_ok():
+    """Vai seju meklēšana šajā datorā ir pieejama (ir uzstādīts OpenCV). Pašu OpenCV vēl neielādē."""
+    try:
+        return importlib.util.find_spec("cv2") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+_why = None
+problem = ""                                               # ko pateikt lietotājam, ja pēdējā seju meklēšana nenotika (find_faces)
+
+
+def faces_why():
+    """Tukšs teksts, ja seju meklēšana šajā datorā tiešām strādā; citādi iemesls latviski. Pārbauda ar īstu mēģinājumu, vienreiz;
+    OpenCV ielāde aizņem brīdi, tāpēc saucama ārpus loga pavediena."""
+    global _why
+    if _why is None:
+        if not faces_ok():
+            _why = "OpenCV nav uzstādīts"
+        else:
+            try:
+                import cv2
+                _why = "" if detector() else f"OpenCV {cv2.__version__} nevar izveidot seju meklētāju"
+            except Exception as e:                         # piem., vecs OpenCV kopā ar jaunu numpy
+                _why = f"OpenCV neielādējas ({type(e).__name__}: {str(e)[:120]})"
+    return _why
+
+
+def detector():
+    """Funkcija: kadrs (BGR, DW x DH) -> [(x, y, augstums, drošība)], viss 0..1. None, ja OpenCV vai meklētāja nav.
+    Katram pavedienam jāizveido savs."""
+    try:
+        import cv2
+        cv2.setNumThreads(1)                               # vairāki gabali reizē, katrs uz viena kodola: dators paliek lietojams
+        try:
+            cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+        except Exception:
+            pass
+        d = None
+        if MODEL.exists() and hasattr(cv2, "FaceDetectorYN"):
+            try:                                           # modeli nolasa Python: OpenCV Windows datorā neatver failu, ja mapes nosaukumā ir garumzīmes
+                d = cv2.FaceDetectorYN.create("onnx", np.frombuffer(MODEL.read_bytes(), np.uint8), np.zeros(0, np.uint8), (DW, DH), .7, .3, 50)
+            except Exception:
+                try:                                       # vecāks OpenCV (4.5.4-4.7) prot tikai no faila
+                    d = cv2.FaceDetectorYN.create(str(MODEL), "", (DW, DH), .7, .3, 50)
+                except Exception:
+                    d = None                               # tad rezerves meklētājs zemāk
+        if d is not None:
+
+            def run(im):
+                r = d.detect(im)[1]
+                return [] if r is None else [((v[0] + v[2] / 2) / DW, (v[1] + v[3] / 2) / DH, v[3] / DH, v[-1]) for v in r.tolist()]
+            return run
+        hc = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))      # rezerve bez modeļa faila (OpenCV 4)
+        if hc.empty():
+            return None
+        return lambda im: [((x + w / 2) / DW, (y + h / 2) / DH, .8 * h / DH, .7)
+                           for x, y, w, h in hc.detectMultiScale(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), 1.15, 5, minSize=(20, 20))]
+    except Exception:
+        return None
+
+
+def _faces(path, i, fps, stop, det):
+    """Viena gabala atslēgkadri (ik pēc 12 kadriem, ap 2 reizes sekundē) -> {i}.sejas.npz blakus gabalam."""
+    import av
+    d = _dir(path, fps)
+    T, F = [], []
+    with av.open(str(d / f"{i}.mp4")) as box:
+        st = box.streams.video[0]
+        st.codec_context.skip_frame = "NONKEY"
+        for fr in box.decode(st):
+            stop.check()
+            r = sorted(det(fr.to_ndarray(format="bgr24", width=DW, height=DH)), key=lambda v: -v[2] * v[3])[:FK]
+            T.append(float(fr.pts * st.time_base))
+            F.append(r + [(0, 0, 0, 0)] * (FK - len(r)))
+    np.savez(d / f"{i}.sejas.tmp.npz", t=np.array(T, np.float32), f=np.array(F, np.float32).reshape(-1, FK, 4))
+    (d / f"{i}.sejas.tmp.npz").replace(d / f"{i}.sejas.npz")
+    return len(T)
+
+
+def find_faces(proj, progress, stop, workers=None):
+    """Meklē sejas visos gatavajos gabalos, kur tās vēl nav meklētas. Atgriež apskatīto kadru skaitu.
+    Ja OpenCV nav vai kaut kas neizdodas, montāža vienkārši notiek bez sejām; iemesls paliek mainīgajā `problem`.
+    Zāles kameras neskata: to sejas montāžā neizmanto (ja lomu vēlāk nomaina, nākamais "Montēt" tās apskata)."""
+    global problem
+    problem = ""
+    todo = [(p, i) for p, i, d in _chunks(proj, skip=(2, 3)) if (d / f"{i}.npz").exists() and not (d / f"{i}.sejas.npz").exists()]
+    if not todo:
+        return 0
+    if not faces_ok() or detector() is None:
+        global _why
+        _why = None                                        # pārbauda no jauna: varbūt tikko uzstādīts vai sabojāts
+        problem = f"Seju meklēšana šajā datorā nedarbojas ({faces_why() or 'nezināms iemesls'}), tāpēc montāža notika bez sejām."
+        riki.log(problem)
+        return 0
+    loc, n = threading.local(), 0
+
+    def one(p, i):
+        if not hasattr(loc, "det"):
+            loc.det = detector()
+        return _faces(p, i, proj.fps, stop, loc.det)
+    with ThreadPoolExecutor(workers or max(1, min(3, riki.CORES // 2))) as ex:
+        fs = [ex.submit(one, p, i) for p, i in todo]
+        try:
+            for k, f in enumerate(as_completed(fs), 1):
+                n += f.result()
+                progress(k / len(todo), f"Gudrā kadrēšana: meklēju sejas, {k}/{len(todo)} minūtes")
+        except riki.Cancelled:
+            for f in fs:
+                f.cancel()
+            raise
+        except Exception as e:                             # sejas nav obligātas
+            riki.log_exc("Seju meklēšana neizdevās")
+            problem = f"Seju meklēšana neizdevās ({type(e).__name__}), tāpēc daļa montāžas notika bez sejām. Sīkāk: {riki.log_path()}"
+            for f in fs:
+                f.cancel()
+    return n
+
+
+def faces(proj, cam, S, E):
+    """Sejas kamerai posmā [S, E]: (laiki, f[n, FK, (x, y, augstums, drošība)]); tukšs, ja nav meklētas."""
+    T, F = [], []
+    cd = float(CHUNK / proj.fps)
+    for s in cam.segs:
+        if not s.ok:
+            continue
+        a, b = max(S, s.start), min(E, s.end)
+        if b - a < 1:
+            continue
+        d = _dir(s.path, proj.fps)
+        for i in range(int(max(0, s.src(a)) / cd), int(s.src(b) / cd) + 1):
+            f = d / f"{i}.sejas.npz"
+            if not f.exists():
+                continue
+            try:
+                with np.load(f) as z:
+                    t, m = z["t"], z["f"]
+            except (OSError, ValueError, KeyError):
+                continue
+            t = s.start + (i * cd + t - s.off) / (1 + s.k)
+            ok = (t >= a) & (t <= b)
+            T.append(t[ok])
+            F.append(m[ok])
+    if not T:
+        return np.zeros(0), np.zeros((0, FK, 4), np.float32)
     T, F = np.concatenate(T), np.concatenate(F)
     o = np.argsort(T, kind="stable")
     return T[o], F[o]

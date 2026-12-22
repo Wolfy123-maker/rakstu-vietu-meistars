@@ -5,7 +5,7 @@ import time
 from collections import OrderedDict
 import numpy as np
 from PySide6.QtCore import QElapsedTimer, QIODevice, QObject, QPointF, QRect, QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QWidget
 import modelis as M
@@ -13,6 +13,7 @@ import rendere, riki, video
 
 COLORS = [QColor(c) for c in ("#e8a33d", "#4aa3df", "#6cc070", "#c678dd", "#e06c75", "#3fc1b0", "#d4c15a", "#8d8df0", "#e58fb1")]
 BG, PANEL, LINE, TEXT, DIM, ACC = (QColor(c) for c in ("#14161a", "#1d2026", "#30343d", "#e6e8ec", "#8a909c", "#e8a33d"))
+RED = QColor("#ff6b6b")
 AR = rendere.AR
 
 
@@ -28,6 +29,74 @@ def tc(t):
 def qimg(a):
     h, w = a.shape[:2]
     return QImage(a.tobytes(), w, h, 3 * w, QImage.Format_RGB888)
+
+
+def icon(name):
+    """Rīku ikonas zīmētas pašu spēkiem: gaišas uz tumša, asas arī palielinātā ekrānā; izslēgtai pogai pelēkas."""
+    def pm(col, acc, red):
+        m = QPixmap(84, 84)
+        m.fill(Qt.transparent)
+        p = QPainter(m)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(3, 3)
+        if name in ("next", "out", "trim_b", "redo"):      # spoguļattēls
+            p.translate(28, 0)
+            p.scale(-1, 1)
+        line = lambda c, w=2.4: QPen(c, w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        tri = lambda c, *pts: (p.setPen(Qt.NoPen), p.setBrush(c), p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts])))
+        box = lambda c, x, y, w, h: (p.setPen(Qt.NoPen), p.setBrush(c), p.drawRoundedRect(QRectF(x, y, w, h), 2, 2))
+        cross = lambda x, y, r: (p.setPen(line(red, 2.6)), p.drawLine(QPointF(x - r, y - r), QPointF(x + r, y + r)), p.drawLine(QPointF(x - r, y + r), QPointF(x + r, y - r)))
+        if name in ("prev", "next"):
+            box(col, 5, 6, 3, 16)
+            tri(col, (23, 6), (23, 22), (10, 14))
+        elif name == "play":
+            tri(acc, (8, 4), (8, 24), (24, 14))
+        elif name == "pause":
+            box(acc, 6, 5, 6, 18), box(acc, 16, 5, 6, 18)
+        elif name == "split":
+            box(col, 2, 10, 10, 11), box(col, 16, 10, 10, 11)
+            p.setPen(line(acc, 2.2))
+            p.drawLine(QPointF(14, 8), QPointF(14, 25))
+            tri(acc, (10, 2), (18, 2), (14, 9))
+        elif name == "remove":
+            p.setPen(line(col, 2)), p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(3, 7, 22, 14), 2, 2)
+            cross(14, 14, 4)
+        elif name in ("in", "out"):
+            p.setPen(line(acc, 3)), p.setBrush(Qt.NoBrush)
+            p.drawPolyline(QPolygonF([QPointF(12, 4), QPointF(6, 4), QPointF(6, 24), QPointF(12, 24)]))
+            box(col, 11, 10, 14, 8)
+        elif name == "cut":
+            p.setPen(line(acc, 2.6)), p.setBrush(Qt.NoBrush)
+            p.drawPolyline(QPolygonF([QPointF(7, 4), QPointF(3, 4), QPointF(3, 24), QPointF(7, 24)]))
+            p.drawPolyline(QPolygonF([QPointF(21, 4), QPointF(25, 4), QPointF(25, 24), QPointF(21, 24)]))
+            cross(14, 14, 5)
+        elif name in ("trim_a", "trim_b"):
+            cross(7, 15, 4)
+            p.setPen(line(acc, 2.4))
+            p.drawLine(QPointF(14.5, 3), QPointF(14.5, 25))
+            box(col, 17, 9, 9, 12)
+        elif name in ("undo", "redo", "restore"):
+            c = acc if name == "restore" else col
+            q = QPainterPath(QPointF(9, 22))
+            q.lineTo(17, 22)
+            q.arcTo(QRectF(11, 10, 12, 12), -90, 180)
+            q.lineTo(9, 10)
+            p.setPen(line(c, 2.6)), p.setBrush(Qt.NoBrush)
+            p.drawPath(q)
+            tri(c, (3, 10), (10, 4.5), (10, 15.5))
+        elif name == "unmark":
+            p.setPen(line(col, 2.4)), p.setBrush(Qt.NoBrush)
+            p.drawPolyline(QPolygonF([QPointF(7, 4), QPointF(3, 4), QPointF(3, 24), QPointF(7, 24)]))
+            p.drawPolyline(QPolygonF([QPointF(21, 4), QPointF(25, 4), QPointF(25, 24), QPointF(21, 24)]))
+            p.drawLine(QPointF(9, 14), QPointF(19, 14))
+        p.end()
+        m.setDevicePixelRatio(3)
+        return m
+    ic, dim = QIcon(), QColor("#4d5360")
+    ic.addPixmap(pm(TEXT, ACC, RED), QIcon.Normal)
+    ic.addPixmap(pm(dim, dim, dim), QIcon.Disabled)
+    return ic
 
 
 class Composer:
@@ -51,6 +120,9 @@ class Composer:
         p.fillRect(box, Qt.black)
         si = P.section_at(f)
         sh = P.sections[si]["shots"] if si is not None else []
+        if sh and M.skips(P.sections[si]):                 # pie izgriezuma kadri beidzas tāpat kā gala video: bez pārejas uz izgriezto
+            k = M.piece(P.sections[si], f)
+            sh = M.clip(sh, *k) if k else sh
         L, tr = M.layers(sh, f)
         if not L:
             cam = next((c for c in P.cams if c.seg(P.t(f))), None)
@@ -65,7 +137,7 @@ class Composer:
         for n, (i, w) in enumerate(L):
             s = sh[i]
             nd = sh[i + 1]["d"] if i + 1 < len(sh) else 0
-            e0, e1 = s["a"] - M.pre(s["d"]), s["b"] + M.post(nd)
+            e0, e1 = s.get("e0", s["a"] - M.pre(s["d"])), s.get("e1", s["b"] + M.post(nd))
             t = P.t(f)
             if s["slow"]:
                 t = P.t(e0) + (t - P.t(e0)) / 2
@@ -74,11 +146,10 @@ class Composer:
             if im is None:
                 ok = ok and cam.seg(t) is None
                 continue
-            x0, y0, x1, y1, mir = M.rect(s, min(1, (f - e0) / max(1, e1 - e0 - 1)))
+            x0, y0, x1, y1, mir = M.rect(s, min(1, (f - e0) / max(1, e1 - e0 - 1)), vertical, M.amt(P.set))
             W, H, X = im.width(), im.height(), 0
             if vertical:
-                cx = min(1 - 81 / 512, max(81 / 512, s["cx"] if s["cx"] is not None else .5))
-                X, W = cx * W - H * 9 / 32, H * 9 / 16
+                X, W = M.vcx(s) * W - H * 9 / 32, H * 9 / 16
             src = QRectF(X + x0 * W, y0 * H, (x1 - x0) * W, (y1 - y0) * H)
             p.save()
             if tr == "add":
@@ -106,12 +177,11 @@ class Composer:
             p.setCompositionMode(QPainter.CompositionMode_Screen)
             p.fillRect(box, QColor(255, 244, 225, 14))
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        a, b, *_ = rendere.fades(P, si)
-        S, d = P.sections[si], 0
-        if a and f < S["a"] + a * P.fps:
-            d = 1 - (f - S["a"]) / float(a * P.fps)
-        if b and f >= S["b"] - b * P.fps:
-            d = max(d, 1 - (S["b"] - f) / float(b * P.fps))
+        e, d = rendere.edges(P, si), 0                      # melnais tikai gatavā faila īstajā sākumā un beigās
+        if e and e[2] and e[0] <= f < e[0] + e[2]:
+            d = 1 - (f - e[0]) / e[2]
+        if e and e[3] and e[1] - e[3] <= f < e[1]:
+            d = max(d, 1 - (e[1] - f) / e[3])
         if d > 0:
             p.fillRect(box, QColor(0, 0, 0, int(255 * min(1, d))))
         p.restore()
@@ -164,7 +234,29 @@ class Player(QObject):
 
     def play(self, stop_at=None):
         self.pause()
-        self.base, self.stop_at, self.last_us, self.last_ms = self.f, stop_at, 0, 0
+        g = self.proj.play_from(self.f)                    # no izgrieztas vietas: uzreiz uz tās beigām
+        if g >= self.proj.f(self.proj.length):
+            return
+        if g != self.f:
+            self.f = g
+            self.moved.emit(g)
+        self.stop_at = stop_at
+        self._start()
+        self.playing = True
+        self.timer.start()
+        self.state.emit(True)
+
+    def _quiet(self):
+        if self.sink:
+            self.sink.stop()
+            self.sink.deleteLater()
+            self.feed.close()
+            self.sink = self.feed = None
+
+    def _start(self):
+        """Skaņa un pulkstenis no kadra self.f (arī pēc lēciena pāri izgrieztajam)."""
+        self._quiet()
+        self.base, self.last_us, self.last_ms = self.f, 0, 0
         dev = QMediaDevices.defaultAudioOutput()
         if self.master is not None and not dev.isNull():
             fmt = QAudioFormat()
@@ -174,20 +266,13 @@ class Player(QObject):
             self.sink.setBufferSize(AR * 4 // 5)
             self.sink.start(self.feed)
         self.clock.start()
-        self.playing = True
-        self.timer.start()
-        self.state.emit(True)
 
     def pause(self):
         if not self.playing:
             return
         self.timer.stop()
         self.playing = False
-        if self.sink:
-            self.sink.stop()
-            self.sink.deleteLater()
-            self.feed.close()
-            self.sink = self.feed = None
+        self._quiet()
         self.state.emit(False)
 
     def toggle(self):
@@ -202,11 +287,17 @@ class Player(QObject):
                 self.last_us, self.last_ms = us, ms
             t = self.last_us / 1e6 + min(.12, (ms - self.last_ms) / 1000)      # starp skaņas gabaliem - vienmērīgi
         f = self.base + int(t * self.proj.fps)
-        if f >= self.proj.f(self.proj.length) or (self.stop_at and f >= self.stop_at):
-            self.pause()
-        elif f > self.f:
-            self.f = f
-            self.moved.emit(f)
+        end = self.proj.f(self.proj.length)
+        if f >= end or (self.stop_at and f >= self.stop_at):
+            return self.pause()
+        if f > self.f:
+            g = self.proj.play_from(f)
+            if g >= end:
+                return self.pause()
+            self.f = g
+            if g != f:                                     # izgriezta vieta: pārlec, skaņa turpinās no jaunās vietas
+                self._start()
+            self.moved.emit(g)
 
 
 class Stills(QThread):
@@ -249,6 +340,7 @@ class Preview(QWidget):
         super().__init__()
         self.player, self.comp, self.vertical, self.still, self.msg = player, Composer(player.proj), False, None, ""
         self.setMinimumSize(480, 270)
+        self.setFocusPolicy(Qt.ClickFocus)                 # klikšķis paņem taustiņus no nosaukuma lauka: tad atkal strādā I, O, X, atstarpe...
         self.stills = Stills(self)
         self.stills.ready.connect(self._still)
         player.moved.connect(lambda f: self.update())
@@ -276,6 +368,11 @@ class Preview(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter, "Ievelc šeit visu kameru video failus")
             return
         if self.comp.draw(p, box, self.player.f, self.vertical):
+            if P.skip_at(self.player.f):
+                p.fillRect(box, QColor(12, 13, 16, 150))
+                p.setPen(RED)
+                p.setFont(QFont(self.font().family(), 13))
+                p.drawText(box.adjusted(8, 0, -8, 0), Qt.AlignCenter | Qt.TextWordWrap, "Izgriezts:\nšīs vietas gatavajā video nebūs")
             return
         t = P.t(self.player.f)
         cam = next((c for c in P.cams if c.seg(t)), None)
@@ -297,7 +394,8 @@ class Tiles(QWidget):
         super().__init__()
         self.player, self.im, self.active = player, {}, None
         self.setMinimumWidth(170)
-        self.want, self.ev, self.quit_ = None, threading.Event(), False
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.want, self.ev, self.quit_, self.free = None, threading.Event(), False, None
         self.got.connect(self._got)
         self.th = threading.Thread(target=self._loop, daemon=True)
         self.th.start()
@@ -306,6 +404,14 @@ class Tiles(QWidget):
         self.want = (self.player.proj, f)
         self.ev.set()
 
+    def drop(self):
+        """Aizver visas atvērtās mazās kopijas un sagaida, kamēr tas izdarīts. Vajadzīgs pirms pagaidu failu dzēšanas:
+        Windows neļauj izdzēst vai pārrakstīt failu, kas vēl ir atvērts."""
+        self.want, self.free = None, threading.Event()
+        self.ev.set()
+        if self.th.is_alive():
+            self.free.wait(4)
+
     def end(self):
         self.quit_ = True
         self.ev.set()
@@ -313,19 +419,32 @@ class Tiles(QWidget):
 
     def _loop(self):
         rd = None
+
+        def shut():
+            try:
+                rd and rd.close()
+            except Exception:
+                pass
         while not self.quit_:
             self.ev.wait()
             self.ev.clear()
-            w = self.want
+            fr, w = self.free, self.want
+            if fr:
+                shut()
+                rd = self.free = None
+                fr.set()
             if not w or self.quit_:
                 continue
             if rd is None or rd.proj is not w[0]:
+                shut()
                 rd = video.Reader(w[0], keep=12, size=(320, 180))
             try:
                 self.got.emit({i: rd.frame(c, w[0].t(w[1])) for i, c in enumerate(w[0].cams)})
             except Exception:                              # kopija tiek pārrakstīta: nākamreiz
+                shut()
                 rd = None
             time.sleep(.12)
+        shut()
 
     def _got(self, d):
         self.im = {i: None if a is None else qimg(a) for i, a in d.items()}
@@ -370,13 +489,16 @@ class Tiles(QWidget):
 
 
 class Timeline(QWidget):
-    seek, before = Signal(int), Signal()
-    selected, edited, bounds = Signal(int, int), Signal(), Signal(int, int, int)
+    seek, before, menu = Signal(int), Signal(), Signal(object)
+    selected, skip_picked, edited, bounds = Signal(int, int), Signal(int, int), Signal(), Signal(int, int, int)
     R, S, V = 20, 24, 50                                   # lineāls, dziesmas, kadri; pārējais - skaņa
 
     def __init__(self, player):
         super().__init__()
         self.player, self.peaks, self.x0, self.pps, self.sel, self.drag, self.hover = player, None, 0.0, 0.0, None, None, None
+        self.mark, self.skip_sel = [None, None], None      # atzīmētais sākums / beigas (kadri); izvēlētais izgriezums (posms, nr.)
+        self.locked = False                                # kamēr fonā notiek darbs, griezumus un robežas pavilkt nevar
+        self.setFocusPolicy(Qt.ClickFocus)
         self.setMinimumHeight(self.R + self.S + self.V + 56)
         self.setMouseTracking(True)
         player.moved.connect(self._follow)
@@ -481,11 +603,38 @@ class Timeline(QWidget):
                     p.fillPath(q, QColor(255, 255, 255, 110))
         for r in P.reels:
             p.fillRect(QRectF(self.X(r["a"]), y2 + 1, self.X(r["b"]) - self.X(r["a"]), 4), QColor("#e06c75"))
+        for si, s in enumerate(P.sections):                # izgrieztās vietas: tumšas, svītrotas
+            for k, (a, b) in enumerate(M.skips(s)):
+                if b < f0 or a > f1:
+                    continue
+                r = QRectF(self.X(a), y1, max(2, self.X(b) - self.X(a)), H - y1)
+                on = self.skip_sel == (si, k)
+                p.fillRect(r, QColor(12, 13, 16, 150 if on else 195))
+                p.fillRect(r, QBrush(RED if on else QColor(255, 107, 107, 150), Qt.BDiagPattern))
+                p.fillRect(QRectF(r.x(), y0 + self.S - 5, r.width(), 3), RED)
+                p.setPen(QPen(Qt.white if on else RED, 2 if on else 1))
+                p.drawRect(r.adjusted(1, 1, -1, -1) if on else r.adjusted(0, 0, -1, 0))
+                if r.width() > 76:
+                    t = QRectF(r.center().x() - 34, y2 + 4, 68, 18).intersected(QRectF(0, 0, W, H))
+                    p.fillRect(t, QColor(12, 13, 16, 220))
+                    p.setPen(QColor("#ffb0b0"))
+                    p.drawText(t, Qt.AlignCenter, "izgriezts")
+        mi, mo = self.mark                                 # atzīmes: sākums un beigas
+        if mi is not None and mo is not None:
+            p.fillRect(QRectF(self.X(mi), self.R, self.X(mo) - self.X(mi), H - self.R), QColor(232, 163, 61, 46))
+        for k, f in enumerate(self.mark):
+            if f is None:
+                continue
+            x, d = self.X(f), (9 if k == 0 else -9)
+            p.fillRect(QRectF(x - 1, 0, 2, H), ACC)
+            p.setPen(Qt.NoPen), p.setBrush(ACC)
+            p.drawPolygon(QPolygonF([QPointF(x, 1), QPointF(x + d, 1), QPointF(x + d, 7), QPointF(x, 13)]))
         x = self.X(self.player.f)
         p.fillRect(QRectF(x - 1, 0, 2, H), Qt.white)
 
     def _hit(self, pos):
-        """Kas ir zem peles: ("cut", posms, kadrs) | ("edge", posms, 0/1) | ("shot", posms, kadrs) | None"""
+        """Kas ir zem peles: ("cut", posms, kadrs) | ("edge", posms, 0/1) | ("shot", posms, kadrs) |
+        ("skipedge", posms, izgriezums, 0/1) - tikai skaņas joslā | ("skip", posms, izgriezums) | None"""
         x, y, P = pos.x(), pos.y(), self.player.proj
         y1 = self.R + self.S
         for si, s in enumerate(P.sections):
@@ -499,6 +648,16 @@ class Timeline(QWidget):
                 for i, h in enumerate(s["shots"]):
                     if i and abs(self.X(h["a"]) - x) < 5:
                         return "cut", si, i
+            if y >= y1 + self.V:
+                for k, r in enumerate(M.skips(s)):
+                    for side in (0, 1):
+                        if abs(self.X(r[side]) - x) < 5:
+                            return "skipedge", si, k, side
+            if y >= y1:
+                for k, (a, b) in enumerate(M.skips(s)):
+                    if self.X(a) <= x < self.X(b):
+                        return "skip", si, k
+            if y1 <= y < y1 + self.V:
                 for i, h in enumerate(s["shots"]):
                     if self.X(h["a"]) <= x < self.X(h["b"]):
                         return "shot", si, i
@@ -509,20 +668,28 @@ class Timeline(QWidget):
         if not P.length:
             return
         h = self._hit(e.position())
-        if h and h[0] in ("cut", "edge"):
+        if e.button() == Qt.RightButton:                   # izvēlne ar galvenajām darbībām šajā vietā
+            self.pick(self.F(e.position().x()), h)
+            return self.menu.emit(e.globalPosition().toPoint())
+        if h and h[0] in ("cut", "edge", "skipedge") and not self.locked:
             self.before.emit()
             self.drag = h
             return
         self.drag = ("seek",)
-        self.seek.emit(self.F(e.position().x()))
-        if h:
+        self.pick(self.F(e.position().x()), h)
+
+    def pick(self, f, h):
+        self.seek.emit(f)
+        if h and h[0] in ("skip", "skipedge"):
+            self.skip_picked.emit(h[1], h[2])
+        elif h and h[0] in ("shot", "cut"):
             self.selected.emit(h[1], h[2])
 
     def mouseMoveEvent(self, e):
         P, f = self.player.proj, self.F(e.position().x())
         if not self.drag:
             h = self._hit(e.position()) if P.length else None
-            self.setCursor(Qt.SizeHorCursor if h and h[0] in ("cut", "edge") else Qt.ArrowCursor)
+            self.setCursor(Qt.SizeHorCursor if h and h[0] in ("cut", "edge", "skipedge") and not self.locked else Qt.ArrowCursor)
             return
         if self.drag[0] == "seek":
             self.seek.emit(f)
@@ -534,6 +701,15 @@ class Timeline(QWidget):
             if P.cams[a["cam"]].seg(t0, tf) and P.cams[b["cam"]].seg(tf, t1) or a["b"] == f:
                 a["b"] = b["a"] = f
             self.seek.emit(f)
+        elif self.drag[0] == "skipedge":
+            _, si, k, side = self.drag
+            s = P.sections[si]
+            sk, r = s["skip"], s["skip"][k]
+            if side == 0:
+                r[0] = max(sk[k - 1][1] + M.MINK if k else s["a"], min(r[1] - 1, f))
+            else:
+                r[1] = min(sk[k + 1][0] - M.MINK if k + 1 < len(sk) else s["b"], max(r[0] + 1, f))
+            self.seek.emit(r[side] - (side == 0 and r[0] > s["a"]))
         else:
             _, si, k = self.drag
             s = P.sections[si]
@@ -547,8 +723,13 @@ class Timeline(QWidget):
     def mouseReleaseEvent(self, e):
         d, self.drag = self.drag, None
         if d and d[0] != "seek":
+            P = self.player.proj
             if d[0] == "cut":
-                M.fix(self.player.proj.sections[d[1]]["shots"])
+                M.fix(P.sections[d[1]]["shots"])
+            if d[0] == "skipedge":
+                M.set_skip(P.sections[d[1]], P.sections[d[1]]["skip"])
+                P.clean_reels()
+                self.skip_sel = None
             self.edited.emit()
 
     def wheelEvent(self, e):

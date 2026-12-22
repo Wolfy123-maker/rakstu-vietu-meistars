@@ -9,6 +9,19 @@ if not defined PY set "PY=python"
 if errorlevel 1 (
   echo Pirmo reizi: uzstadu vajadzigas dalas, vajag internetu...
   "%PY%" -m pip install -r prasibas.txt
+  if errorlevel 1 "%PY%" -m pip install PySide6 numpy av imageio-ffmpeg
   if errorlevel 1 ( echo Neizdevas. Vajag Python 3.10 vai jaunaku: python.org & pause & exit /b 1 )
+)
+rem Seju meklesana (gudra kadresana) ir papildu dala: ja to neizdodas uzstadit, programma strada ari bez tas.
+rem Megina ne biezak ka reizi 3 dienas (riki.due), lai bez interneta programma neatvertos leni.
+"%PY%" -c "import cv2; cv2.FaceDetectorYN" 2>nul
+if errorlevel 1 (
+  "%PY%" -c "import sys, riki; sys.exit(0 if riki.due('opencv', 3) else 1)" 2>nul
+  if not errorlevel 1 (
+    echo Uzstadu seju meklesanas dalu ^(OpenCV^), vajag internetu...
+    "%PY%" -m pip install --upgrade --only-binary :all: --retries 1 --timeout 10 opencv-python-headless
+    "%PY%" -c "import cv2; cv2.FaceDetectorYN" 2>nul
+    if errorlevel 1 echo Seju meklesanu neizdevas uzstadit - programma stradas bez tas. Nakamreiz meginasu pec 3 dienam.
+  )
 )
 start "" "%PY:python.exe=pythonw.exe%" main.py %*

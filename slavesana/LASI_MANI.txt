@@ -6,6 +6,7 @@ PALAIŠANA
 tiek izmantots tā Python. Citādi vajag Python 3.10+; pirmajā reizē .bat pats uzstāda vajadzīgo (vajag internetu).
 
 DARBA GAITA
+Trīs galvenās pogas (1. Sinhronizēt, 2. Montēt, 3. Saglabāt video) vienmēr ir redzamas sānu paneļu apakšā.
 1. Ievelc logā visus kameru failus reizē vai mapi ar kameru apakšmapēm. Kurš fails ir kura kamera, programma
    noskaidro pati pēc skaņas: faili, kas filmēti vienlaikus, kļūst par atsevišķām kamerām.
    Pirmā kamera ir galvenā: tai jāfilmē viss un jābūt ar skaņu. Pults skaņu var pielikt arī vēlāk.
@@ -13,16 +14,59 @@ DARBA GAITA
 2. "Sinhronizēt un atrast dziesmas". Pārbaudi dziesmu robežas (pavelc laika līnijā) un nosaukumus.
 3. "Montēt". Pirmajā reizē tiek sagatavotas mazas video kopijas: tas ir ilgākais solis.
    Pēc tam viss ir uzreiz: cits variants, cits stils, labojumi.
-4. Noskaties un pielabo:
-   atstarpe - atskaņot      1-9 - nomainīt kameru      S - sagriezt      Delete - izņemt kadru
-   bultiņas uz augšu / leju - griezumi      Ctrl+Z - atsaukt      griezumus un robežas var pavilkt ar peli
+4. Noskaties un pielabo. Visi rīki ir pogās zem attēla (katrai pogai uzvedot peli redzams paskaidrojums un taustiņš):
+   Atskaņot (atstarpe)      Iepriekšējais / Nākamais griezums (bultiņas uz augšu / leju)      bultiņas pa kreisi / labi - pa kadram
+   Sagriezt (S) - sagriež kadru kursora vietā      Izņemt kadru (Delete)      1-9 vai klikšķis uz kameras bildes - nomainīt kameru
+   Atsaukt (Ctrl+Z)      Atcelt atsaukšanu (Ctrl+Y)      griezumus un dziesmu robežas var pavilkt ar peli
+   LIEKĀ IZGRIEŠANA
+   - Vidus: nostājies liekās daļas sākumā un spied "Sākums" (I), nostājies beigās un spied "Beigas" (O),
+     tad "Izgriezt atzīmēto" (X). Atzīmētā vieta laika līnijā ir iekrāsota; Esc noņem atzīmes.
+   - "Nogriezt sākumu" (Q): izgriež visu dziesmas sākumu līdz kursoram. "Nogriezt beigas" (W): visu aiz kursora.
+   - Izgrieztā vieta laika līnijā ir tumša un svītrota. Tās gatavajā video nebūs, un atskaņojot tai pārlec pāri.
+     Nekas netiek izdzēsts: uzklikšķini uz svītrotās vietas un spied "Atjaunot izgriezto". Tās malas var pavilkt
+     ar peli skaņas joslā (laika līnijas apakšā). Izgrieztais paliek arī pēc "Montēt" un "Cits montāžas variants".
+   - Labais klikšķis laika līnijā atver izvēlni ar tām pašām darbībām tieši tajā vietā.
 5. "Saglabāt video": katra dziesma savā MP4 (slavēšana) vai viens garš video ar YouTube nodaļām (koncerts).
    Reels / Shorts: "Atrast labākos brīžus", poga "9:16" parāda vertikālo kadru.
+
+GUDRĀ MONTĀŽA (viss notiek šajā datorā, bez interneta)
+Programma neizmanto nevienu interneta pakalpojumu un neko nekur nesūta. "Gudrība" ir vietēja analīze: sejas kadros,
+kameras kratīšanās un asums, mūzikas ritms, akcenti un skaļums. Visi slēdži ir kreisajā pusē, sadaļā "2. Montāža".
+Kad dziesmas jau ir samontētas, katra slēdža maiņa tās uzreiz pārmontē (ar roku labotās dziesmas paliek neskartas;
+tām izvēlies dziesmas izvēlnē "Cits montāžas variants"). Ctrl+Z atliek iepriekšējo montāžu.
+- "Gudrā kadrēšana (atrod sejas)": pirmajā "Montēt" reizē programma mazajās kopijās sameklē sejas (dažas minūtes uz
+  kameras stundu, tikai vienreiz). Pēc tam Solistu un Mūziķu kamerām biežāk tiek izvēlēti brīži, kur seja ir skaidri
+  redzama, un retāk brīži, kur solists ir aizgājis no kadra. Pietuvinājumi un tuvplāni mērķē uz seju (seja paliek kadra
+  augšējā trešdaļā), nevis uz kadra vidu, un 9:16 klipi tiek centrēti uz cilvēku.
+- "Efektu stiprums" (Maigi / Vidēji / Izteikti): cik liela ir kustība (lēnais pietuvinājums ap 6 / 10 / 15 %,
+  pietuvinājums uz seju līdz 11 / 18 / 25 %) un cik bieži efekti parādās. Iepriekšējā versija atbilda "Maigi".
+- "Griezumu temps" (Mierīgāk ... Ātrāk): cik gari ir kadri. Griezumi vienmēr paliek mūzikas ritmā.
+- "Cik bieži rādīt" (pie katras kameras: Retāk / Normāli / Biežāk): ja kāda kamera, piemēram, skats no aizmugures,
+  atkārtojas par bieži, ieliec tai "Retāk". Zāles kadri arī paši tagad atkārtojas retāk.
+- "Efekti un pārejas": saraksts atveras ar klikšķi; katram slēdzim, uzvedot peli, ir paskaidrojums.
+  "Tuvplāna lēciens uz mūzikas akcenta": ātrā dziesmā garā kadrā attēls uz spēcīga akcenta pielec tuvāk sejai tajā
+  pašā kamerā un pēc brīža atgriežas. Tikai kamerām ar vismaz 1080 rindu video, nekad divas reizes pēc kārtas.
+- Klusās vietās un lēnās dziesmās: mierīgs pietuvinājums sejai. Piedziedājumā un kāpumā: īsāki kadri, plašāks skats.
+- Izvēlētā kadra sarakstā "Kustība" ir arī "Pietuvinājums uz seju", "Attālinājums no sejas" un "Tuvplāns uz seju".
+  Nomainot kadram kameru, sejas vieta tiek atrasta no jauna šai kamerai.
+Ja seju meklēšanas daļa (OpenCV) nav uzstādīta vai nedarbojas, viss pārējais strādā tāpat: slēdzis "Gudrā kadrēšana" tad ir
+pelēks, un, uzvedot uz tā peli, redzams iemesls. .bat mēģina to uzstādīt pats (vajag internetu), bet ne biežāk kā reizi
+3 dienās, lai programma bez interneta neatvērtos lēni. Lai mēģinātu uzreiz: izdzēs failu "opencv.megin" mapē, kas
+aprakstīta sadaļā "JA KAUT KAS NESTRĀDĀ", un palaid .bat vēlreiz.
+Seju meklētājs: YuNet modelis (fails sejas.onnx) no OpenCV Zoo, github.com/opencv/opencv_zoo, MIT licence.
 
 VĀJAM DATORAM
 Montāža un priekšskatījums strādā ar mazajām kopijām, tāpēc 6 kameras nebremzē.
 Oriģinālie faili tiek lasīti tikai divreiz: gatavojot kopijas un saglabājot gala video.
 Pagaidu faili aizņem vietu (ap 1-2 GB uz kameras stundu): Projekts -> Iztīrīt pagaidu failus.
 
+JA KAUT KAS NESTRĀDĀ
+Kamēr programma strādā (josla apakšā kustas), iestatījumi un saraksti ir pelēki: pagaidi vai spied "Atcelt".
+Ja parādās kļūdas paziņojums, sīkāka informācija ir pierakstīta failā kludas.txt. Mapi ar šo failu atver
+Projekts -> Atvērt kļūdu žurnāla mapi (Windows: %LOCALAPPDATA%\SlavesanasMeistars). Šo failu atsūti programmas veidotājam.
+Ja saglabājot video programma saka, ka failu nevar pārrakstīt: iepriekšējais video ar tādu pašu nosaukumu ir atvērts
+atskaņotājā. Aizver to un saglabā vēlreiz.
+
 PĀRBAUDE (izstrādātājam)
-python testi/tests.py <mape>      python testi/logs.py <mape>
+python testi/tests.py <mape> [analize | viena | kadri | efekti | reels | izgriezt | sejas | vadiba | lecieni | hd | dazadi]
+python testi/logs.py <mape>      ("sejas" vajag arī scikit-image: no tā ir fotogrāfija ar seju)

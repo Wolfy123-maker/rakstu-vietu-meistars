@@ -187,6 +187,10 @@ def fill_speech(proj):
         if s:
             out.append(s)
             cur = s["b"]
+    lost = [r for s in old.values() if not any(s is x for x in out) for r in M.skips(s)]     # izgriezumi paliek, arī ja runas posms izveidots no jauna
+    for s in out:
+        if lost or M.skips(s):
+            M.set_skip(s, M.skips(s) + lost)
     proj.sections = out
 
 
@@ -261,6 +265,57 @@ def classify(qs, strict):
         q.st = np.where(~v, -1, np.where(near, 2, np.where(yel, 1, 0)))
 
 
+# ---------------------------------------------------------------- sejas ("gudrā kadrēšana")
+class Faces:
+    """Sejas vienai kamerai posmā, ap 2 paraugiem sekundē: F[n, 3, (x, y, augstums, drošība)], lielākā pirmā."""
+    BIG = .035                                             # seja ir skaidri redzama, ja tā ir vismaz 3,5% no kadra augstuma
+
+    def __init__(self, T, F):
+        self.T, self.F = T, F
+        self.on = F[:, 0, 2] >= self.BIG
+        self.rate = float(self.on.mean()) if len(T) else 0.0      # cik bieži šī kamera vispār redz seju
+
+    def _ix(self, t0, t1):
+        return slice(*np.searchsorted(self.T, (t0, t1)))
+
+    def score(self, t0, t1):
+        """(cik lielā laika daļā redzama seja, tās vidējais lielums) vai None, ja šajā vietā nav mērījumu."""
+        x = self._ix(t0, t1)
+        on = self.on[x]
+        if not len(on):
+            return None
+        return float(on.mean()), float(self.F[x, 0, 2][on].mean()) if on.any() else 0.0
+
+    def main(self, t0, t1):
+        """Galvenās sejas vieta (x, y, augstums) vai None, ja seja nav redzama vismaz pusi laika vai pārvietojas pa visu kadru."""
+        x = self._ix(t0, t1)
+        F = self.F[x][self.on[x]]
+        if len(F) < max(2, .5 * (x.stop - x.start)):
+            return None
+        mx = np.median(F[:, 0, 0])                          # ja ir vairāki cilvēki: visu laiku viens un tas pats
+        P = F[np.arange(len(F)), np.where(F[:, :, 2] >= self.BIG, np.abs(F[:, :, 0] - mx), 9).argmin(1)]
+        c = np.median(P[:, :3], 0)
+        if np.quantile(np.abs(P[:, 0] - c[0]), .8) > .12 or np.quantile(np.abs(P[:, 1] - c[1]), .8) > .12:
+            return None
+        return float(c[0]), float(c[1]), float(c[2])
+
+
+def focus(proj, cam, a, b):
+    """Galvenās sejas vieta kamerā kadros [a, b) vai None (arī tad, ja sejas nav meklētas)."""
+    T, F = video.faces(proj, cam, proj.t(a), proj.t(b))
+    return Faces(T, F).main(proj.t(a), proj.t(b)) if len(T) else None
+
+
+def aim(proj, s):
+    """Ieraksta kadrā sejas vietu (px, py) un 9:16 centru tā pašreizējai kamerai; ja sejas nav, notīra."""
+    cam = proj.cams[s["cam"]]
+    f = focus(proj, cam, s["a"], s["b"]) if cam.role != HALL and proj.set.get("smart", True) else None
+    s["px"], s["py"] = (round(f[0], 3), round(f[1], 3)) if f else (None, None)
+    if f:
+        s["cx"] = round(f[0], 3)
+    return f
+
+
 # ---------------------------------------------------------------- montāžas plāns
 def _snap(beats, target, lo):
     b = beats[beats >= lo]
@@ -276,13 +331,18 @@ def _snap_down(beats, target, lo):
     return float(b[-1]) if len(b) else target
 
 
-def plan(S, E, mus, cams, qual, mode, st, rng):
-    """cams: [(nr, Cam)]; mode: 1 ātrā, 2 lēnā, 3 deja, 4 runa. Atgriež [dict t0, t1, cam, d, tr, warn] sekundēs."""
+def plan(S, E, mus, cams, qual, mode, st, rng, faces=None):
+    """cams: [(nr, Cam)]; mode: 1 ātrā, 2 lēnā, 3 deja, 4 runa; faces: {nr: Faces} kamerām, kam sejas ir meklētas.
+    Atgriež [dict t0, t1, cam, d, tr, warn] sekundēs."""
     long_form = st["mode"] == "koncerts"
     slow = mode in (2, 4)
-    mn, mx = {1: (2.5, 5.5), 2: (3.5, 8.0), 3: (3.0, 6.0), 4: (6.0, 12.0)}[mode]
+    tf = 1.6 ** (1 - 2 * st.get("tempo", .5))              # griezumu temps: 0 mierīgāk (kadri 1,6x garāki) ... 1 ātrāk (1,6x īsāki)
+    mn, mx = (x * tf for x in {1: (2.5, 5.5), 2: (3.5, 8.0), 3: (3.0, 6.0), 4: (6.0, 12.0)}[mode])
     pd = {1: .4, 2: .62, 3: .4, 4: .5}[mode] if st["dissolves"] else 0
-    target = {3: (.30, .15, .55), 4: (.55, .05, .40)}.get(mode, (.42, .33, .25))
+    target = {3: (.30, .15, .55), 4: (.55, .05, .40)}.get(mode, (.47, .38, .15))
+    fw = lambda r: [(.45, 1, 2)[c.freq] for _, c in cams if c.role == r]       # "cik bieži rādīt": lomas daļa pēc tās kameru vēlmēm
+    target = [x * (sum(fw(r)) / len(fw(r)) if fw(r) else 1) for r, x in enumerate(target)]
+    target = [x / sum(target) for x in target]
     used, last, shots = [0.0] * 3, {}, []
     beats = np.zeros(0) if mode == 4 else mus.beats
     t, prev, k, flash_t, nflash = S, None, 0, -1e9, 0
@@ -295,6 +355,8 @@ def plan(S, E, mus, cams, qual, mode, st, rng):
         ln = mn + rng.random() * (mx - mn)
         if mode == 1 and mus.en(t) < .35:
             ln = min(mx * 1.2, ln * 1.25)
+        elif mode in (1, 3) and mus.en(t) > .75:           # piedziedājumā un kāpumā griezumi biežāki
+            ln = max(mn, ln * .85)
         end = _snap(beats, t + ln, t + mn * .8)
         if mode != 4:
             end = mus.accent_near(t + ln, 1.2, t + mn * .8, t + mx * 1.15) or end
@@ -315,8 +377,8 @@ def plan(S, E, mus, cams, qual, mode, st, rng):
                     continue
             tot = sum(used)
             s = 1.5 + 5 * (target[c.role] - (used[c.role] / tot if tot else 0))
-            if mode <= 2 and c.role == HALL and e1 - t > 3.5:
-                e1 = _snap_down(beats, t + 3.5, t + 2.0)
+            if mode <= 2 and c.role == HALL and e1 - t > 3.5 * tf:
+                e1 = _snap_down(beats, t + 3.5 * tf, t + 2.0)
             s += .8 * q.qual(t, e1)
             if mode != 4:
                 # kāpumā - plašs kadrs, uz spēcīga pīķa - tuvplāns, klusās vietās - solists
@@ -325,7 +387,15 @@ def plan(S, E, mus, cams, qual, mode, st, rng):
                 elif mus.is_accent(t, .2):
                     s += .6 * (c.role in (SOLO, MUS))
                 s += .4 * (mus.en(t + 1) < .3 and c.role == SOLO)
-            s += .15 * min(6, k - last.get(ci, -10))
+            s += .15 * min(6, k - last.get(ci, -10)) + (-.7, 0, .7)[c.freq]
+            if c.role == HALL and len(cams) > 2 and k - last.get(ci, -10) <= 2:      # zāles kadrs nedrīkst atkārtoties katru otro reizi
+                s -= .5
+            fc = faces.get(ci) if faces else None
+            v = fc.score(t, e1) if fc is not None and c.role in (SOLO, MUS) else None
+            if v:                                           # seja skaidri redzama un liela: labāk; solists pazudis no kadra: sliktāk
+                s += (.9 if c.role == SOLO else .45) * v[0] * min(1, .4 + v[1] / .15)
+                if c.role == SOLO and fc.rate >= .25:
+                    s -= 1.8 * (1 - v[0])                    # jo ilgāk šajā kadrā solista nav, jo sliktāk
             if prev is not None and c.role == C[prev].role and c.role != SOLO:
                 s -= .6
             s -= .4 * (e1 < end)
@@ -397,11 +467,28 @@ def _talk_cams(cams, qual, S, E):
     return r or cams[:1]
 
 
+def _punch(mus, fc, c, r, rp, p):
+    """Tuvplāna lēciens tajā pašā kamerā uz spēcīga akcenta: (sākums, beigas, sejas vieta) vai None."""
+    t0, t1 = r["t0"], r["t1"]
+    seg = c.seg(t0, t1)
+    if t1 - t0 < 4.2 or rp.random() >= p or r["warn"] or not seg or seg.h < 1080:      # mazākam video tuvplāns būtu neass
+        return None
+    ta = mus.accent_near(t0 + .55 * (t1 - t0), t1 - t0, t0 + 1.8, t1 - 1.4)
+    if ta is None:
+        return None
+    tb = t1 if t1 - ta <= 3.6 else _snap(mus.beats, ta + 2.4, ta + 1.4)
+    if t1 - tb < 1.4:
+        tb = t1
+    f = fc.main(ta, tb)
+    return (ta, tb, f) if f else None
+
+
 def edit_section(proj, sec, audio, seed=None):
     """Samontē vienu posmu. Mērījumi ir kešā, tāpēc cits variants top uzreiz."""
     st = proj.set
     sec["seed"] = seed if seed is not None else sec.get("seed", 1)
     rng = random.Random(sec["seed"] * 7919 + sec["a"])
+    rp = random.Random(sec["seed"] * 104729 + sec["a"])       # tuvplāna lēcieniem savs, lai pārējā montāža no tiem nemainās
     S, E = proj.t(sec["a"]), proj.t(sec["b"])
     mus = skana.Music(audio[int(S * skana.SR):int(E * skana.SR)], S)
     cams = [(i, c) for i, c in enumerate(proj.cams) if c.role != OFF and any(s.ok and s.start < E and s.end > S for s in c.segs)]
@@ -410,12 +497,17 @@ def edit_section(proj, sec, audio, seed=None):
         return
     qual = {i: Quality(S, E, *video.features(proj, c, S, E)) for i, c in cams}
     classify(list(qual.values()), st["strict"])
+    fcs = {i: Faces(*video.faces(proj, c, S, E)) for i, c in cams} if st.get("smart", True) else {}
+    fcs = {i: f for i, f in fcs.items() if len(f.T)}          # kamerām bez seju mērījumiem viss ir kā agrāk
     mode = 4 if sec["kind"] != "song" else sec["style"] or (2 if mus.slow else 1)
     use = _talk_cams(cams, qual, S, E) if mode == 4 else cams
-    raw = plan(S, E, mus, use, qual, mode, st, rng)
+    raw = plan(S, E, mus, use, qual, mode, st, rng, fcs)
     slow = mode in (2, 4)
     fps = float(proj.fps)
-    out, zin, right, gv, ns = [], False, False, 0, 0
+    ai = max(0, min(2, int(st.get("fx_amt", 1))))              # efektu stiprums: arī cik bieži efekti parādās
+    pz, pp = (.7, 1, 1.3)[ai], (.25, .45, .65)[ai] * bool(st.get("punch", True) and mode in (1, 3))
+    out, zin, right, gv, ns, pun, np_ = [], False, False, 0, 0, False, 0
+    face = lambda x, f: x.update(px=round(f[0], 3), py=round(f[1], 3), cx=round(f[0], 3))
     for r in raw:
         c = proj.cams[r["cam"]]
         a, b = proj.f(r["t0"]), proj.f(r["t1"])
@@ -423,6 +515,11 @@ def edit_section(proj, sec, audio, seed=None):
             continue
         s = M.shot(a, b, r["cam"], round(r["d"] * fps), r["tr"], warn=r["warn"])
         L = (b - a) / fps
+        fc = fcs.get(r["cam"]) if c.role != HALL else None
+        foc = fc.main(r["t0"], r["t1"]) if fc else None
+        if foc:
+            face(s, foc)
+        pn, more = None, []
         if st["gopro"] and c.gopro:
             s["fx"] = ("mirror", "close", "zoom_in", "mirror_close")[gv % 4]
             s["dx"] = round((rng.random() - .5) * .14, 3)
@@ -430,12 +527,25 @@ def edit_section(proj, sec, audio, seed=None):
         elif st["hall_pan"] and c.role == HALL and L >= 2.5:
             right = not right
             s["fx"] = "pan_r" if right else "pan_l"
-        elif st["slow_zoom"] and L >= 3.5 and rng.random() < (.7 if slow else .5):
-            zin = not zin
-            s["fx"] = "zoom_in" if zin else "zoom_out"
+        else:
+            pn = _punch(mus, fc, c, r, rp, pp) if fc and pp and not pun else None
+            if st["slow_zoom"] and L >= 3.5 and rng.random() < min(.95, (.7 if slow else .5) * pz) and not pn:
+                zin = not zin
+                if foc:                                    # klusā vietā un lēnā dziesmā: mierīgs pietuvinājums sejai; skaļā - pamīšus arī attālinājums
+                    s["fx"] = "push" if slow or zin or mus.en((r["t0"] + r["t1"]) / 2) < .45 else "pull"
+                else:
+                    s["fx"] = "zoom_in" if zin else "zoom_out"
+        if pn:                                             # tā pati kamera: parastais kadrs -> tuvplāns uz akcenta (-> atpakaļ)
+            fa, fb = max(a + 1, proj.f(pn[0])), min(b, proj.f(pn[1]))
+            more = [M.shot(fa, fb, r["cam"], fx="punch")] + ([M.shot(fb, b, r["cam"])] if fb < b else [])
+            face(more[0], pn[2])
+            if foc and fb < b:
+                face(more[1], foc)
+            s["b"], np_ = fa, np_ + 1
+        pun = bool(pn)
         if st["slowmo"] and mode == 2 and c.role == HALL and L >= 2.5 and ns < 3 and rng.random() < .5:
             s["slow"], ns = True, ns + 1
-        out.append(s)
+        out += [s] + more
     for x, y in zip(out, out[1:]):
         y["a"] = x["b"]
     if out:
@@ -443,30 +553,64 @@ def edit_section(proj, sec, audio, seed=None):
     sec["shots"] = M.fix(out)
     w = sum(s["warn"] for s in out)
     sec["info"] = f"{M.STYLES[mode].lower()}" + (f", ~{mus.bpm:.0f} BPM" if mode != 4 else "") + \
-                  f", {len(out)} kadri" + (f", pārbaudi {w} vietas" if w else "")
-    sec["cams"] = {str(i): q.text() for i, q in qual.items()}
+                  f", {len(out)} kadri" + (f", {np_} tuvplāna lēcieni" if np_ else "") + (f", pārbaudi {w} vietas" if w else "")
+    sec["cams"] = {str(i): q.text() + (f", seja redzama {100 * fcs[i].rate:.0f}% laika" if i in fcs else "") for i, q in qual.items()}
+
+
+def reedit(proj, idx, audio, progress=None, stop=None):
+    """Tūlītēja pārmontēšana ar to pašu variantu (pēc tempa, stipruma, kameru biežuma u.c. maiņas); Reels paliek savās vietās."""
+    for n, i in enumerate(idx):
+        if stop:
+            stop.check()
+        if progress:
+            progress(n / len(idx), f"Montēju: {proj.sections[i]['name']}")
+        edit_section(proj, proj.sections[i], audio)
+    _recenter(proj, [r for r in proj.reels if r["sec"] in idx])
+
+
+def _recenter(proj, rs):
+    """Pēc pārmontēšanas: 9:16 kadra centri jaunajiem kadriem šajos Reels."""
+    if rs:
+        rd = video.Reader(proj, size=(160, 90))
+        try:
+            for r in rs:
+                centers(proj, rd, r)
+        finally:
+            rd.close()
 
 
 def edit_all(proj, progress, stop, only=None):
-    """Mazās kopijas -> krāsas -> montāža visiem posmiem."""
+    """Mazās kopijas -> krāsas -> montāža visiem posmiem. Atgriež piezīmi lietotājam (parasti tukšu)."""
     if only is None or proj.set["mode"] == "koncerts":
-        keep = [id(proj.sections[i]) for i in only or []]
+        ids = [id(s) for s in proj.sections]
+        keep = [ids[i] for i in only or []]
         if proj.set["mode"] == "koncerts":
             fill_speech(proj)
         else:
             proj.sections = [s for s in proj.sections if s["kind"] == "song"]
         only = None if only is None else [i for i, s in enumerate(proj.sections) if id(s) in keep]
+        pos = {id(s): i for i, s in enumerate(proj.sections)}  # Reels atsaucas uz posma numuru, un tas tikko varēja mainīties
+        proj.reels = [dict(r, sec=pos[ids[r["sec"]]]) for r in proj.reels if r["sec"] < len(ids) and ids[r["sec"]] in pos]
+        proj.clean_reels()
     if not proj.sections:
         raise RuntimeError("Nav nevienas dziesmas. Pievieno to sadaļā Dziesmas.")
-    video.prepare(proj, lambda f, m: progress(f * .9, m), stop)
+    video.prepare(proj, lambda f, m: progress(f * .8, m), stop)
+    note = ""
+    if proj.set.get("smart", True):
+        video.find_faces(proj, lambda f, m: progress(.8 + .1 * f, m), stop)
+        note = video.problem
     video.match_colors(proj, lambda f, m: progress(.9 + .04 * f, m), stop)
     a, _ = main_audio(proj)
+    done = []
     for i, s in enumerate(proj.sections):
         stop.check()
         if only is not None and i not in only and s["shots"]:
             continue
         progress(.94 + .06 * i / len(proj.sections), f"Montēju: {s['name']}")
         edit_section(proj, s, a)
+        done.append(i)
+    _recenter(proj, [r for r in proj.reels if r["sec"] in done])
+    return note
 
 
 # ---------------------------------------------------------------- Reels
@@ -482,22 +626,26 @@ def find_reels(proj, length, per, progress, stop):
             S, E = proj.t(s["a"]), proj.t(s["b"])
             m = skana.Music(a[int(S * skana.SR):int(E * skana.SR)], S)
             n = len(m.energy)
-            L = int(min(length, max(15, n - 10)))
+            keep = [(proj.t(k0), proj.t(k1)) for k0, k1 in M.kept(s)]
+            L = int(min(length, max(15, n - 10), max((k1 - k0 for k0, k1 in keep), default=0)))
+            if L < 8:                                      # gandrīz viss izgriezts
+                continue
             lo = m.loud[m.loud > -80].min(initial=0)
             v = m.energy + .6 * (m.loud - lo) / max(1, m.loud.max() - lo)
             picked = []
             for _ in range(per):
                 c = [(v[i:i + L].mean(), i) for i in range(min(6, n // 10), n - 2 - L)
-                     if all(i >= y - L * .3 or i + L <= x + L * .3 for x, y in picked)]
+                     if all(i >= y - L * .3 or i + L <= x + L * .3 for x, y in picked) and any(k0 <= S + i and S + i + L <= k1 for k0, k1 in keep)]
                 if not c:
                     break
                 i = max(c)[1]
                 a0 = S + i
-                near = [b for b in m.beats if abs(b - a0) <= 3 and b >= S + 1]
+                k0, k1 = next(k for k in keep if k[0] <= a0 and a0 + L <= k[1])      # klips nekad nepārklāj izgriezto
+                near = [b for b in m.beats if abs(b - a0) <= 3 and b >= max(S + 1, k0)]
                 x = max(near, key=lambda b: m.en(b + 2) - m.en(b - 1) - .05 * abs(b - a0), default=a0)
-                y = min([b for b in m.beats if abs(b - x - L) < 1.5 and b < E - .5], key=lambda b: abs(b - x - L), default=x + L)
+                y = min([b for b in m.beats if abs(b - x - L) < 1.5 and b < E - .5 and b <= k1], key=lambda b: abs(b - x - L), default=min(x + L, k1))
                 picked.append((x - S, y - S))
-                reels.append(dict(name=f"Reel {len(reels) + 1} ({s['name']})", sec=si, a=proj.f(x), b=proj.f(min(E, y))))
+                reels.append(dict(name=f"Reel {len(reels) + 1} ({s['name']})", sec=si, a=max(proj.f(x), proj.f(k0)), b=min(proj.f(min(E, y)), proj.f(k1))))
         for k, r in enumerate(reels):
             centers(proj, rd, r)
         proj.reels = reels
@@ -507,20 +655,21 @@ def find_reels(proj, length, per, progress, stop):
 
 def centers(proj, rd, r):
     for s in proj.sections[r["sec"]]["shots"]:
-        if s["cx"] is None and s["b"] > r["a"] and s["a"] < r["b"]:
+        if s.get("cx") is None and s["b"] > r["a"] and s["a"] < r["b"]:
             s["cx"] = round(video.subject_center(proj, rd, proj.cams[s["cam"]], proj.t(s["a"]), proj.t(s["b"])), 3)
 
 
 def chapters(proj):
-    """YouTube nodaļas koncertam."""
-    if not proj.sections:
-        return ""
-    z, out = proj.t(proj.sections[0]["a"]), []
+    """YouTube nodaļas koncertam: laiki gatavajā video, t.i. bez izgrieztajām vietām un bez posmiem, kas nav samontēti
+    (tie gala video nenonāk, sk. rendere.exported)."""
     tc = lambda t: (f"{int(t) // 3600}:{int(t) // 60 % 60:02}" if t >= 3600 else f"{int(t) // 60}") + f":{int(t) % 60:02}"
-    songs = [s for s in proj.sections if s["kind"] == "song"]
-    if songs and proj.t(songs[0]["a"]) - z > 5:
-        out.append("0:00 Sākums")
-    for i, s in enumerate(songs, 1):
-        t = proj.t(s["a"]) - z
-        out.append(f"{tc(0 if i == 1 and t <= 5 else t)} {i}. {s['name']}")
-    return "\n".join(out) + "\n"
+    pos, songs = 0, []
+    for s in proj.sections:
+        n = sum(b - a for a, b in M.kept(s)) if s["shots"] else 0
+        if s["kind"] == "song" and n:
+            songs.append((proj.t(pos), s["name"]))
+        pos += n
+    out = ["0:00 Sākums"] if songs and songs[0][0] > 5 else []
+    for i, (t, name) in enumerate(songs, 1):
+        out.append(f"{tc(0 if i == 1 and t <= 5 else t)} {i}. {name}")
+    return "\n".join(out) + "\n" if out else ""

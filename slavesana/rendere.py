@@ -16,7 +16,7 @@ def _raw48(path, stop):
     if not f.exists():
         t = f.with_suffix(".tmp")
         riki.run(["-vn", "-i", path, "-map", "0:a:0", "-af", f"aresample={AR}:async=1:first_pts=0", "-ac", "2", "-f", "s16le", t], stop)
-        t.replace(f)
+        riki.move(t, f)
     return f
 
 
@@ -103,8 +103,12 @@ def _gain(wav, stop):
 
 
 # ---------------------------------------------------------------- video
-def _pieces(shots, f0, f1, per=4):
-    """Sadala posmu gabalos ap `per` kadriem. Griež uz griezuma vai kadra vidū, nekad pārejas laikā."""
+def _pieces(shots, f0, f1, per=4, lo=None, hi=None, cap=8):
+    """Sadala posmu gabalos ap `per` kadriem. Griež uz griezuma vai kadra vidū, nekad pārejas laikā.
+    lo, hi: griezt drīkst tikai starp tiem (melnā ieeja un izeja katra paliek vienā gabalā, tāpēc ir tikpat gara kā priekšskatījumā).
+    Kad gabalā sakrājas `cap` kadri (īsi kadri ar pārejām pēc kārtas), griež arī tieši starp divām pārejām:
+    citādi viena ffmpeg komanda kļūtu par garu un atvērtu pārāk daudz failu reizē."""
+    lo, hi = f0 if lo is None else lo, f1 if hi is None else hi
     cuts, n = [f0], 0
     for i, s in enumerate(shots[:-1]):
         n += 1
@@ -114,9 +118,9 @@ def _pieces(shots, f0, f1, per=4):
         if not nx["d"]:
             c = s["b"]
         else:
-            lo, hi = s["a"] + M.post(s["d"]), s["b"] - M.pre(nx["d"])
-            c = (lo + hi) // 2 if hi - lo >= 2 else None
-        if c and cuts[-1] < c < f1:
+            x, y = s["a"] + M.post(s["d"]), s["b"] - M.pre(nx["d"])
+            c = (x + y) // 2 if y - x >= (2 if n < cap else 0) else None
+        if c is not None and cuts[-1] < c < f1 and lo <= c <= hi:
             cuts.append(c)
             n = 0
     return list(zip(cuts, cuts[1:] + [f1]))
@@ -124,7 +128,7 @@ def _pieces(shots, f0, f1, per=4):
 
 def _chunk(proj, shots, f0, f1, size, vertical, fades, enc, out, stop, tmp):
     """Viens gabals: ffmpeg filtru virkne visiem kadriem [f0, f1)."""
-    F, (W, H) = proj.fps, size
+    F, (W, H), K = proj.fps, size, M.amt(proj.set)
     inp, fl = [], []
     sh = [s for s in shots if s["b"] > f0 and s["a"] < f1]
     base = f"settb={F.denominator}/{F.numerator},setpts=N"
@@ -150,19 +154,18 @@ def _chunk(proj, shots, f0, f1, size, vertical, fades, enc, out, stop, tmp):
                  ":force_original_aspect_ratio=decrease,pad=w='max(iw,ceil(ih*16/9/2)*2)':h='max(ih,ceil(iw*9/16/2)*2)':x=-1:y=-1,setsar=1"
                  if seg.w and abs(seg.w / seg.h - 16 / 9) > .01 else "setsar=1")
         if vertical:
-            cx = min(1 - 81 / 512, max(81 / 512, s["cx"] if s["cx"] is not None else .5))
-            c.append(f"crop=w=ih*9/16:h=ih:x='iw*{cx:.4f}-ow/2':y=0")
-        anim = s["fx"] in ("zoom_in", "zoom_out", "pan_l", "pan_r")
+            c.append(f"crop=w=ih*9/16:h=ih:x='iw*{M.vcx(s):.4f}-ow/2':y=0")
+        anim = s["fx"] in M.ANIM
         if s["fx"] and not anim:
-            x0, y0, x1, y1, mir = M.rect(s, 0)
+            x0, y0, x1, y1, mir = M.rect(s, 0, vertical, K)
             c.append(f"crop=w=iw*{x1 - x0:.5f}:h=ih*{y1 - y0:.5f}:x=iw*{x0:.5f}:y=ih*{y0:.5f}" + (",hflip" if mir else ""))
-        c.append(f"scale={W}:{H}:flags=bicubic")
+        c.append(f"scale={W}:{H}:flags=bicubic,setsar=1")     # izgriezums noapaļojas līdz pāra pikseļiem: bez setsar griezuma savienojums (concat) neizdodas
         if any(abs(g - 1) > .004 for g in cam.gain):
             c.append(f"format=gbrp,lut1d=file=k{s['cam']}.cube:interp=linear")
         c.append("format=yuv420p")
         if anim:
             L = max(1, e1 - e0 - 1)
-            A, B = M.rect(s, 0), M.rect(s, 1)
+            A, B = M.rect(s, 0, vertical, K), M.rect(s, 1, vertical, K)
             u = f"min(1,({a - e0}+on)/{L})"
             e = lambda j, d: f"'{d}*({A[j]:.5f}+({B[j] - A[j]:.5f})*{u})'"
             c.append(f"perspective=x0={e(0, 'W')}:y0={e(1, 'H')}:x1={e(2, 'W')}:y1={e(1, 'H')}:x2={e(0, 'W')}:y2={e(3, 'H')}"
@@ -223,6 +226,8 @@ def render(proj, jobs, out, progress, stop, size=None, vertical=False, quality=1
     """jobs: [(posma nr., f0, f1, video ieeja s, izeja s, skaņas ieeja s, izeja s)] -> viens MP4."""
     nv = riki.has_nvenc() if nv is None else nv
     size = size or ((1080, 1920) if vertical else proj.size)
+    if not riki.writable(out):                             # uzreiz, nevis pēc visa renderēšanas laika
+        raise RuntimeError(f"Failu “{Path(out).name}” nevar pārrakstīt: tas ir atvērts citā programmā (piemēram, video atskaņotājā). Aizver to un mēģini vēlreiz.")
     tmp = Path(tempfile.mkdtemp(prefix="rend_", dir=riki.cache_dir()))
     try:
         master = _open(build_master(proj, lambda f, m: progress(.02 * f, m), stop))
@@ -234,11 +239,10 @@ def render(proj, jobs, out, progress, stop, size=None, vertical=False, quality=1
             shots = M.clip(proj.sections[si]["shots"], f0, f1)
             if not shots:
                 raise RuntimeError(f"{proj.sections[si]['name']}: nav montāžas. Vispirms spied “Montēt”.")
-            ps = _pieces(shots, f0, f1)
+            fi, fo = fade_frames(proj, f0, f1, vi, vo)
+            ps = _pieces(shots, f0, f1, lo=f0 + fi, hi=f1 - fo)
             for j, (a, b) in enumerate(ps):
-                fi = min(round(vi * proj.fps), (b - a) // 2) if j == 0 else 0
-                fo = min(round(vo * proj.fps), (b - a) // 2) if j == len(ps) - 1 else 0
-                todo.append((shots, a, b, (fi, fo), tmp / f"{len(todo):05}.h264"))
+                todo.append((shots, a, b, (fi * (j == 0), fo * (j == len(ps) - 1)), tmp / f"{len(todo):05}.h264"))
         total, done = sum(b - a for _, a, b, *_ in todo), 0
         n = 2 if nv else max(1, min(4, riki.CORES // 4))      # 4 GB videokartei pietiek ar 2 reizē
         with ThreadPoolExecutor(n) as ex:
@@ -265,24 +269,70 @@ def render(proj, jobs, out, progress, stop, size=None, vertical=False, quality=1
         part = Path(out).with_name(Path(out).stem + ".nepabeigts.mp4")
         riki.run(["-framerate", str(proj.fps), "-f", "h264", "-i", allv, "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", af,
                   "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", part], stop)
-        part.replace(out)
+        riki.move(part, out, f"Video ir gatavs, bet failu “{Path(out).name}” nevar pārrakstīt: tas ir atvērts citā programmā (piemēram, video atskaņotājā). "
+                             f"Gatavais video ir saglabāts blakus ar nosaukumu “{part.name}”: aizver atskaņotāju un pārsauc to vai saglabā vēlreiz.")
         progress(1, f"Gatavs: {Path(out).name}")
         return out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+JOIN = .04                                                 # skaņas ieeja/izeja izgriezuma vietā, lai nav klikšķa
+
+
+def _fade(proj):
+    """(video ieeja, izeja, skaņas ieeja, izeja) sekundēs vienam gatavam failam."""
+    on = proj.set["fade_black"]
+    return (1.5 * on, 2.5 * on, .5, 2.0) if proj.set["mode"] == "koncerts" else (1.0 * on, 1.5 * on, .5, 1.0)
+
+
+def fade_frames(proj, f0, f1, vi, vo):
+    """Melnās ieejas un izejas garums kadros gabalam [f0, f1): ne vairāk par pusi gabala. Kopīgs priekšskatījumam un gala video."""
+    return min(round(vi * proj.fps), (f1 - f0) // 2), min(round(vo * proj.fps), (f1 - f0) // 2)
+
+
 def fades(proj, si):
-    """(video ieeja, izeja, skaņas ieeja, izeja) sekundēs posmam."""
-    on, last = proj.set["fade_black"], len(proj.sections) - 1
+    """(video ieeja, izeja, skaņas ieeja, izeja) sekundēs veselam posmam."""
+    a, b, c, d = _fade(proj)
     if proj.set["mode"] == "koncerts":
-        return (1.5 * on * (si == 0), 2.5 * on * (si == last), .5 * (si == 0), 2.0 * (si == last))
-    return 1.0 * on, 1.5 * on, .5, 1.0
+        first, last = si == 0, si == len(proj.sections) - 1
+        return a * first, b * last, c * first, d * last
+    return a, b, c, d
 
 
 def job(proj, si):
+    """Vesels posms, neskatoties uz izgriezumiem."""
     s, (a, b, c, d) = proj.sections[si], fades(proj, si)
     return si, s["a"], s["b"], a, b, c, d
+
+
+def jobs(proj, sis):
+    """Viena faila darbi: posmu paliekošās daļas pēc kārtas. Melnais tikai faila sākumā un beigās;
+    kur kaut kas izgriezts, attēls griežas uzreiz un skaņai ir ļoti īsa izeja un ieeja."""
+    ks = [(si, a, b) for si in sis for a, b in M.kept(proj.sections[si])]
+    vi, vo, ai, ao = _fade(proj)
+    out = []
+    for n, (si, a, b) in enumerate(ks):
+        first, last = n == 0, n == len(ks) - 1
+        ji = 0 if first or ks[n - 1][2] == a else JOIN
+        jo = 0 if last or ks[n + 1][1] == b else JOIN
+        out.append((si, a, b, vi * first, vo * last, ai if first else ji, ao if last else jo))
+    return out
+
+
+def exported(proj):
+    """Posmi, kas nonāk gala video: samontēti un nav pilnībā izgriezti."""
+    konc = proj.set["mode"] == "koncerts"
+    return [i for i, s in enumerate(proj.sections) if s["shots"] and (konc or s["kind"] == "song") and M.kept(s)]
+
+
+def edges(proj, si):
+    """Priekšskatījumam: faila, kurā nonāk posms si, pirmais kadrs, kadrs aiz pēdējā un melnās ieejas / izejas garums kadros."""
+    ks = [k for i in (exported(proj) if proj.set["mode"] == "koncerts" else [si]) for k in M.kept(proj.sections[i])]
+    if not ks:
+        return None
+    vi, vo, *_ = _fade(proj)
+    return ks[0][0], ks[-1][1], fade_frames(proj, *ks[0], vi, 0)[0], fade_frames(proj, *ks[-1], 0, vo)[1]
 
 
 def reel_job(r):

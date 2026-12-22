@@ -1,5 +1,5 @@
 """FFmpeg atrašana un palaišana, failu īpašības, keša mape, iestatījumi."""
-import hashlib, json, os, shutil, subprocess, sys, threading
+import hashlib, json, os, shutil, subprocess, sys, threading, time, traceback
 from fractions import Fraction
 from pathlib import Path
 
@@ -35,6 +35,76 @@ def load_prefs():
 
 def save_prefs(d):
     (data_dir() / "iestatijumi.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def log_path():
+    """Kļūdu žurnāls: Windows datorā programma strādā bez konsoles loga, tāpēc kļūdas tiek pierakstītas šeit."""
+    return data_dir() / "kludas.txt"
+
+
+_log = threading.Lock()
+console = True                                             # False, ja konsoles nav un sys.stderr jau raksta žurnālā (main.main)
+
+
+def log(text):
+    """Pieraksta tekstu kļūdu žurnālā (ar laiku) un, ja ir konsole, parāda arī tur. Nekad neizraisa jaunu kļūdu."""
+    text = str(text).rstrip()
+    try:
+        if console and sys.stderr:
+            print(text, file=sys.stderr, flush=True)
+    except Exception:
+        pass
+    try:
+        with _log:
+            f = log_path()
+            if f.exists() and f.stat().st_size > 1 << 20:     # neaug bezgalīgi: paliek pēdējā puse
+                f.write_bytes(f.read_bytes()[-(1 << 19):])
+            with open(f, "a", encoding="utf-8") as w:
+                w.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{text}\n")
+    except Exception:
+        pass
+
+
+def log_exc(what=""):
+    """Pieraksta žurnālā kļūdu, kas tikko noķerta ar except."""
+    log((what + "\n" if what else "") + traceback.format_exc())
+
+
+def due(name, days):
+    """Vai ir pienācis laiks mēģināt vēlreiz (piem., uzstādīt papildu daļu): ne biežāk kā reizi `days` dienās. Atzīmē šo mēģinājumu."""
+    f = data_dir() / f"{name}.megin"
+    try:
+        if f.exists() and time.time() - f.stat().st_mtime < days * 86400:
+            return False
+        f.write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
+def move(src, dst, msg=None):
+    """Pārliek gatavu failu īstajā vietā. Windows to neļauj, kamēr vecais fails ir kaut kur atvērts: pamēģina vairākas reizes,
+    tad saprotama kļūda."""
+    for k in range(6):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if k == 5:
+                raise RuntimeError(msg or f"Nevar pārrakstīt failu “{Path(dst).name}”: tas ir atvērts citā programmā. "
+                                   "Aizver to (vai aizver un atver šo programmu no jauna) un mēģini vēlreiz.")
+            time.sleep(.4)
+
+
+def writable(path):
+    """Vai esošu failu drīkstēs pārrakstīt (False, ja tas ir atvērts, piem., video atskaņotājā, vai aizsargāts)."""
+    try:
+        if os.path.exists(path):
+            open(path, "ab").close()
+            if WIN:
+                os.rename(path, path)                      # Windows: neizdodas, ja fails ir atvērts citā programmā
+        return True
+    except OSError:
+        return False
 
 
 _ff = None
