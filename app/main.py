@@ -1,4 +1,6 @@
 """Rakstu vietu meistars — logs."""
+import time as _t
+_T0 = _t.time()                                      # palaišanas laiks (žurnālam)
 import json, os, re, shutil, subprocess, sys, tempfile, time, traceback, wave, winsound
 from pathlib import Path
 import numpy as np
@@ -9,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStyledItemDelegate, QTableWidget,
                                QSplitter, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 from engine import Cancelled, Engine, SR, audio_source, decode, finish, folder_for, hms, open_project, per_second, rows, save, save_json
-import atjauninat, elevenlabs_stt, frazes, gramatika, iestatijumi as I, labot, resursi, taustini as K, valoda, vegas_eksports, zurnals
+import atjauninat, elevenlabs_stt, frazes, gramatika, iestatijumi as I, labot, resursi, taustini as K, valoda, veg_veidne, vegas_eksports, zurnals
 log = zurnals.log
 
 HERE = Path(__file__).parent
@@ -330,6 +332,8 @@ class Main(QMainWindow):
         I.on_project = lambda: self.res is not None and self.store()
         self.follow, self.playing, self.auto = True, None, False
         self.undo, self.redo, self.last, self.dlgs, self.saved_at, self.maxed = [], [], None, [], "", False
+        self.new_rel, self.tcache, self.syncing = None, {}, False
+        self.fitT = QTimer(self, singleShot=True, interval=60, timeout=self.fit)      # rindu augstumi pēc kolonnu platuma maiņas
         self.setWindowTitle(NAME)
         self.resize(1200, 760)
         self.setAcceptDrops(True)
@@ -362,10 +366,11 @@ class Main(QMainWindow):
         self.tr.currentIndexChanged.connect(self.set_tr)
         self.veglbl = QLabel()
         self.veglbl.setTextFormat(Qt.RichText)
-        self.veglbl.linkActivated.connect(lambda _: self.res and self.res.get("veg") and reveal(self.res["veg"]))
+        self.veglbl.linkActivated.connect(self.veg_link)
         self.fromveg = QToolButton()
         self.fromveg.setText("No VEGAS")
-        self.fromveg.setToolTip("Nolasīt marķierus un titrus no VEGAS projekta un ielikt tos šeit kā rakstuvietas. Bultiņa: izvēlēties failu.")
+        self.fromveg.setToolTip("Nolasīt marķierus un titrus no VEGAS projekta un ielikt tos šeit kā rakstuvietas.\n"
+                                "Tikai izvēlēties failu (neko nenolasot): “mainīt…” pie “VEGAS:” vai bultiņa.")
         self.fromveg.setPopupMode(QToolButton.MenuButtonPopup)
         self.fromveg.clicked.connect(lambda: self.from_vegas())
         self.fromveg.setMenu(QMenu(self.fromveg))
@@ -426,6 +431,14 @@ class Main(QMainWindow):
         self.side = QCheckBox("Transkripts blakus")
         self.side.setToolTip("Rādīt transkriptu blakus tabulai: izvēlētā rinda transkriptā tiek parādīta pati, nav jāpārslēdz cilnes")
         self.side.setChecked(bool(I.get("transkripts_blakus")))
+        self.sync = QCheckBox("Sinhronizēt ar rakstuvietām")
+        self.sync.setToolTip("Ieslēgts: izvēloties rakstuvietu, blakus transkripts parāda to vietu, un otrādi – izvēloties vai atskaņojot\n"
+                             "transkripta rindu, rakstuvietu tabulā tiek izvēlēta atbilstošā (vai nākamā) rakstuvieta.\n"
+                             "Izslēgts: transkripts pārvietojas tikai ar “↗ atvērt”.")
+        self.sync.setChecked(bool(I.get("sinhronizet")))
+        self.sync.toggled.connect(lambda x: I.put("sinhronizet", bool(x), scope="global"))
+        self.sync.setEnabled(self.side.isChecked())
+        self.side.toggled.connect(self.sync.setEnabled)
         self.proj = QLabel()
         self.proj.setTextFormat(Qt.RichText)
         self.proj.setToolTip("Projekts tiek saglabāts automātiski pēc katras izmaiņas. Klikšķis: atvērt mapi.")
@@ -436,7 +449,10 @@ class Main(QMainWindow):
         self.follow_btn.setToolTip("Atkal rādīt jaunāko rindu, kamēr programma strādā")
         self.follow_btn.clicked.connect(self.follow_on)
         self.follow_btn.hide()
-        self.t1 = table(["✓ Laiks", "Sekunde", "Rakstuvieta", "Veids", "Drošība", "Runā teikts", "Transkriptā", "Bībeles teksts", "Piezīme"], (5, 7))
+        self.t1 = table(["✓ Laiks", "Sekunde", "Rakstuvieta", "Veids", "Drošība", "Runā teikts", "Transkriptā", "Bībeles teksts", "Piezīme", "Titrs"], (5, 7))
+        self.t1.horizontalHeader().moveSection(9, 8)                  # “Titrs” redzams blakus Bībeles tekstam
+        self.t1.horizontalHeaderItem(7).setToolTip("Teksts tieši tā, kā tas būs titrā (rindas kā VEGAS veidnē; ——— atdala titrus). Viss Bībeles teksts: norāde uz šūnas.")
+        self.t1.horizontalHeaderItem(9).setToolTip("Titra veids: pilna rv, saīsināta rv (tikai teiktā daļa), pilns teksts (nesaīsināt), labots ar roku; cik titros sadalīts")
         self.t2 = table(["Laiks", "Teksts"], (1,))
         self.t3 = table(["Sekunde", "Laiks", "Vārdi"], (2,))
         self.t4 = table(["✓ Veids", "Sākums", "Beigas", "Garums", "Frāze"], (4,))
@@ -458,18 +474,23 @@ class Main(QMainWindow):
             t.viewport().installEventFilter(self.touch)
             t.verticalScrollBar().valueChanged.connect(lambda v, t=t: self.scrolled(t, v))
             t.setItemDelegate(MinuteLine(t))
+            t.horizontalHeader().sectionResized.connect(lambda *_: self.fitT.start())
+            if t is not self.t2b:
+                t.horizontalHeader().setContextMenuPolicy(Qt.CustomContextMenu)
+                t.horizontalHeader().customContextMenuRequested.connect(lambda pos, t=t: self.col_menu(t, pos))
             for k, f in (("dzest", lambda t=t: self.delete_rows(t)), ("kekitis", lambda t=t: self.toggle_rows(t)),
                          ("atskanot", lambda t=t: self.play_row(t)), ("labot", lambda t=t: self.edit_row(t))):
                 self.sc.setdefault(k, []).append(QShortcut(QKeySequence(K.key(k)), t, f, context=Qt.WidgetWithChildrenShortcut))
             QShortcut(QKeySequence(Qt.Key_Enter), t, activated=lambda t=t: self.play_row(t), context=Qt.WidgetWithChildrenShortcut)
-        self.t2b.cellDoubleClicked.connect(lambda r, c: self.play(self.t2b.item(r, 0).data(Qt.UserRole)))
+        self.t2b.cellDoubleClicked.connect(lambda r, c: self.play(self.t2b.item(r, 0).data(Qt.UserRole), src=self.t2b))
+        self.t2b.itemSelectionChanged.connect(self.back_follow)
         for t in (self.t1, self.t4):
             t.itemSelectionChanged.connect(lambda t=t: self.side_follow(t))
         self.t1.cellClicked.connect(lambda r, c: c == 6 and self.to_transcript(self.t1.item(r, 0).data(Qt.UserRole)))
         self.tabs = QTabWidget()
         for t, n in ((self.t1, "Rakstuvietas"), (self.t2, "Transkripts"), (self.t3, "Pa sekundēm"), (self.t4, "Intro un reeli")):
             self.tabs.addTab(t, n)
-            t.cellDoubleClicked.connect(lambda r, c, t=t: self.play(t.item(r, 0).data(Qt.UserRole)))
+            t.cellDoubleClicked.connect(lambda r, c, t=t: self.play(t.item(r, 0).data(Qt.UserRole), src=t))
         row = QHBoxLayout()
         for w in (self.pick, self.old, self.cancel, self.open, self.stop_play, self.gram, self.para, self.pause):
             row.addWidget(w)
@@ -482,6 +503,7 @@ class Main(QMainWindow):
         frow.addWidget(QLabel("kolonnā"))
         frow.addWidget(self.col, 1)
         frow.addWidget(self.side)
+        frow.addWidget(self.sync)
         frow.addSpacing(12)
         frow.addWidget(QLabel("Tulkojums:"))
         frow.addWidget(self.tr)
@@ -540,6 +562,7 @@ class Main(QMainWindow):
         self.exp = QTimer(self, singleShot=True, interval=2500, timeout=self.export)
         self.side.toggled.connect(self.set_side)
         self.t2b.setVisible(self.side.isChecked())
+        self.apply_cols()
         self.tab_changed()
         self.busy(False)
         self.show_project()
@@ -559,8 +582,11 @@ class Main(QMainWindow):
         self.open.setEnabled(not b and bool(self.folder))
         self.vegas.setEnabled(not b and self.res is not None and not stage)
         self.fromveg.setEnabled(not b and self.res is not None and not stage)
-        self.veglbl.setText(f'VEGAS: <a href="v">{Path(self.res["veg"]).name}</a>' if self.res and self.res.get("veg") else "")
-        self.veglbl.setToolTip(self.res["veg"] + "\nKlikšķis: parādīt failu mapē" if self.res and self.res.get("veg") else "")
+        v = self.res.get("veg") if self.res else None
+        self.veglbl.setText("" if not self.res or stage else f'VEGAS: <a href="v">{Path(v).name}</a> · <a href="c">mainīt…</a>' if v
+                            else 'VEGAS: <a href="c">izvēlēties failu…</a>')
+        self.veglbl.setToolTip((v + "\nKlikšķis uz nosaukuma: parādīt failu mapē. " if v else "")
+                               + "“Uz VEGAS” liek šajā projektā, “No VEGAS” lasa no tā. Izvēle saglabājas šajā RVM projektā.")
         self.tr.setEnabled(not b)
         self.search.setEnabled(not b and self.res is not None)
         self.check.setEnabled(not b and self.res is not None and not stage and bool(self.res.get("hits")))
@@ -774,9 +800,12 @@ class Main(QMainWindow):
         f = QFont()
         f.setBold(True)
         link = QColor("#1a5fb4")
+        W = vegas_eksports.words(res)
         for i, h in enumerate(res["hits"]):
+            shown, kind = self.title_of(h, W)
             r = add(self.t1, [I.fmt(h["start"]), str(int(h["start"])), h["ref"], h["type"], h["conf"], h["said"], "↗ atvērt",
-                              h["text"][:400], h["note"]], h["start"], i, (0, 1, 6))
+                              shown, h["note"], kind], h["start"], i, (0, 1, 6))
+            self.t1.item(r, 7).setToolTip("Bībeles teksts:\n" + h["text"][:1500] if h["text"] else "")
             self.t1.item(r, 2).setFont(f)
             self.t1.item(r, 4).setForeground(QColor(COL.get(h["conf"], "#444")))
             self.t1.item(r, 6).setForeground(link)
@@ -798,6 +827,26 @@ class Main(QMainWindow):
             if self.t2b.isVisible():
                 self.t2b.resizeRowsToContents()
         self.filter()
+
+    def title_of(self, h, W):
+        """Kā rakstuvieta izskatīsies titrā (rindas kā VEGAS veidnē; ——— atdala titrus) un titra veids."""
+        if not h.get("text"):
+            return "", "—"
+        k = json.dumps([h["ref"], h["text"], h["said"], h["type"], h.get("own"), h.get("pilns"), round(h["start"], 2), round(h["end"], 2)], ensure_ascii=False)
+        if k not in self.tcache:
+            if len(self.tcache) > 4000:
+                self.tcache.clear()
+            try:
+                pg = veg_veidne.pages(h, h["said"], veg_veidne.around(W, h["start"], h["end"]))
+                ref = f"/{veg_veidne.show_ref(h['ref'])}/"
+                n = lambda x: re.sub(r"[\W_]+", "", x.lower())
+                whole = n(" ".join(" ".join(x) for x in pg).replace(ref, "").replace("(..)", "")) == n(veg_veidne.quotes(veg_veidne.old_text(h)))
+                kind = "labots ar roku" if h.get("own") else "pilns teksts" if h.get("pilns") else "pilna rv" if whole else "saīsināta rv"
+                self.tcache[k] = ("\n———\n".join("\n".join(x) for x in pg), kind + (f" · {len(pg)} titri" if len(pg) > 1 else ""))
+            except Exception as e:                              # titra priekšskatījums nedrīkst apturēt darbu
+                log.warning("Titra priekšskatījums %s: %r", h.get("ref"), e)
+                self.tcache[k] = (h["text"][:400], "?")
+        return self.tcache[k]
 
     def changed(self):
         """Labojums: atsaucams (Ctrl+Z), saglabāts, tabulas pārzīmētas tajā pašā vietā."""
@@ -902,8 +951,9 @@ class Main(QMainWindow):
                     hide = hide or (t.item(r, 0).checkState() == Qt.Checked) != (k == 1)
                 t.setRowHidden(r, hide)
         for t in (self.t1, self.t4):
-            t.horizontalHeaderItem(0).setText(self.heads[t][0] + ("  ▾", "  ▾ tikai atzīmētās", "  ▾ tikai neatzīmētās")[k])
+            t.horizontalHeaderItem(0).setText(self.heads[t][0] + ("  ▾", "  ▾ ✓", "  ▾ ☐")[k])    # īss: kolonnas platums nemainās
         self.update_count()
+        self.fitT.start()
 
     def fit(self):
         t = self.tabs.currentWidget()
@@ -911,6 +961,40 @@ class Main(QMainWindow):
             t.resizeRowsToContents()
         if self.t2b.isVisible() and self.t2b.rowCount():
             self.t2b.resizeRowsToContents()
+
+    def tname(self, t):
+        return ("rakstuvietas", "transkripts", "sekundes", "frazes")[self.T.index(t)]
+
+    def col_menu(self, t, pos):
+        """Labais klikšķis uz kolonnu virsrakstiem: kuras kolonnas rādīt."""
+        hid = set(I.get("kolonnas").get(self.tname(t), []))
+        m = QMenu(self)
+        m.addAction("Rādīt kolonnas:").setEnabled(False)
+        for c in sorted(range(t.columnCount()), key=t.horizontalHeader().visualIndex):
+            a = m.addAction(self.heads[t][c].replace("✓ ", ""))
+            a.setCheckable(True)
+            a.setChecked(c not in hid)
+            a.setEnabled(c != 0)
+            a.triggered.connect(lambda on, c=c: self.set_col(t, c, on))
+        m.addSeparator()
+        m.addAction("Rādīt visas", lambda: self.set_col(t, None, True))
+        m.exec(t.horizontalHeader().mapToGlobal(pos))
+
+    def set_col(self, t, c, on):
+        K_ = dict(I.get("kolonnas"))
+        hid = set() if c is None else set(K_.get(self.tname(t), []))
+        hid = hid - {c} if on else hid | {c}
+        K_[self.tname(t)] = sorted(hid)
+        I.put("kolonnas", K_, scope="global")
+        self.apply_cols()
+
+    def apply_cols(self):
+        K_ = I.get("kolonnas")
+        for t in self.T:
+            hid = set(K_.get(self.tname(t), []))
+            for c in range(1, t.columnCount()):
+                t.setColumnHidden(c, c in hid)
+        self.fitT.start()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -937,21 +1021,20 @@ class Main(QMainWindow):
 
     def touched(self, kind):
         if self.playing and self.playing[3]:                       # lietotājs pats klikšķina vai ritina: iezīme vairs neseko skaņai
-            self.playing = (*self.playing[:3], False)
+            self.playing = (*self.playing[:3], False, self.playing[4])
         if kind == QEvent.Wheel and self.worker and self.worker.isRunning() and self.tabs.currentWidget() is self.t2:
             QTimer.singleShot(0, lambda: self.scrolled(self.t2, self.t2.verticalScrollBar().value()))
 
     def tick(self):
         if not self.playing:
             return self.clock.stop()
-        t0, a, z, on = self.playing
+        t0, a, z, on, t = self.playing
         pos = a + time.time() - t0
         if pos > z:
             self.playing = None
             return self.clock.stop()
         if not on:
             return
-        t = self.tabs.currentWidget()
         best, bt = -1, -1e9
         for r in range(t.rowCount()):
             if not t.isRowHidden(r):
@@ -964,7 +1047,8 @@ class Main(QMainWindow):
             t.scrollToItem(t.item(best, 0), QAbstractItemView.EnsureVisible)
             self.auto = False
 
-    def play(self, sec, end=None, follow=True):
+    def play(self, sec, end=None, follow=True, src=None):
+        """src: tabula, kurā atskaņošana palaista - tikai tajā iezīme seko skaņai."""
         if self.res and self.res["audio"] is None and self.loader and self.loader.isRunning():
             return self.stat.setText("Ieraksts vēl tiek nolasīts – atskaņot varēs pēc brīža.")
         if not self.res or self.res["audio"] is None or sec is None:
@@ -979,7 +1063,7 @@ class Main(QMainWindow):
             f.setframerate(SR)
             f.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
         winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC)
-        self.playing = (time.time(), a, z, follow)
+        self.playing = (time.time(), a, z, follow, src or self.tabs.currentWidget())
         self.clock.start()
 
     def stop_sound(self):
@@ -1007,18 +1091,22 @@ class Main(QMainWindow):
             act(f"Pārbaudīt iezīmētās pēc teiktā ({n})…\t{K.nice("parbaudit")}", lambda: self.check_hits(sel), ed)
             act(f"Izlabot iezīmētās pēc teiktā ({n})", lambda: self.check_hits(sel, direct=True), ed)
             act(f"Labot rakstuvietu (atsauci)…\t{K.nice("labot")}", lambda: self.edit_ref(r), one)
-            act("Labot / saīsināt Bībeles tekstu…", lambda: self.edit_text(r), one)
+            act("Labot / saīsināt Bībeles tekstu titram…", lambda: self.edit_text(r), one)
+            act(f"Titrā viss Bībeles teksts – nesaīsināt ({n})", lambda: self.set_full(sel, True), ed)
+            act(f"Titrā automātiski – tikai runā teiktā daļa ({n})", lambda: self.set_full(sel, False), ed)
             act("Labot sākumu un beigas (runā teikts)…", lambda: self.edit_time(r), one)
             act("Atvērt transkriptā", lambda: self.to_transcript(t.item(r, 0).data(Qt.UserRole)), r >= 0)
             m.addSeparator()
             act(f"Atzīmēt iezīmētās ({n})\t{K.nice("kekitis")}", lambda: self.check_rows(t, True, sel), ed)
             act(f"Noņemt atzīmi iezīmētajām ({n})", lambda: self.check_rows(t, False, sel), ed)
             m.addSeparator()
-            act("Pievienot izlaistu rakstuvietu…", lambda: self.add_hit(t.item(r, 0).data(Qt.UserRole) if r >= 0 else 0), self.editing())
+            act("Pievienot izlaistu rakstuvietu (pēc laika)…", lambda: self.add_hit(t.item(r, 0).data(Qt.UserRole) if r >= 0 else 0), self.editing())
             act(f"Dzēst iezīmētās rindas ({n})\t{K.nice("dzest")}", lambda: self.delete_rows(t, sel), ed)
         elif t in (self.t2, self.t2b):
             act(f"Labot rindu…\t{K.nice("labot")}", lambda: self.edit_line(r, t), one)
-            act("Pievienot rakstuvietu šajā vietā…", lambda: self.add_hit(*self.line_span(r, t)), ed and not self.res.get("posms"))
+            act(f"Pievienot rakstuvietu šajā vietā ({n} rindas)…" if n > 1 else "Pievienot rakstuvietu šajā vietā…",
+                lambda: self.add_hit(min(self.line_span(q, t)[0] for q in sel), max(self.line_span(q, t)[1] for q in sel)),
+                ed and not self.res.get("posms"))
             hi = self.active_hit()
             nm = f"{self.res['hits'][hi]['ref']}" if hi is not None else "(rakstuvietu tabulā nav izvēlēta)"
             if r >= 0:
@@ -1093,6 +1181,11 @@ class Main(QMainWindow):
         res0 = self.res
         d.setWindowModality(Qt.NonModal)
         self.restore(d, key)
+        for d0, _ in list(self.dlgs):                         # tāds pats logs jau ir vaļā (palicis blakus): vecais aizveras,
+            if d0 is not d and d0.property("rvm") == key:      # citādi tā pogas vairs nedarbotos, kamēr vaļā ir jaunais
+                log.info("Logs “%s” atvērts vēlreiz: iepriekšējais aizvērts", key)
+                d0.reject()
+        d.setProperty("rvm", key)
         loop = QEventLoop()
         d.finished.connect(loop.quit)
         self.dlgs.append((d, keep))
@@ -1148,7 +1241,8 @@ class Main(QMainWindow):
         ok = self.wait(d, "rinda", lambda: e.text() != text)
         return e.text(), ok
 
-    def ask_text(self, title, text, note=""):
+    def ask_text(self, title, text, note="", breaks=False):
+        """breaks: tukša rinda tekstā paliek (titra robeža)."""
         d = QDialog(self)
         d.setWindowTitle(title)
         d.resize(640, 220)
@@ -1162,6 +1256,8 @@ class Main(QMainWindow):
         v.addWidget(e)
         v.addWidget(b)
         ok = self.wait(d, "teksts_labot", lambda: e.toPlainText() != text)
+        if breaks:
+            return veg_veidne.BREAK.join(" ".join(x.split()) for x in re.split(r"\n\s*\n", e.toPlainText()) if x.strip()), ok
         return " ".join(e.toPlainText().split()), ok
 
     # ---- atsaukšana ----
@@ -1252,7 +1348,7 @@ class Main(QMainWindow):
     def play_row(self, t):
         r = t.currentRow()
         if r >= 0 and t.item(r, 0):
-            self.play(t.item(r, 0).data(Qt.UserRole))
+            self.play(t.item(r, 0).data(Qt.UserRole), src=t)
 
     def edit_row(self, t):
         r = t.currentRow()
@@ -1320,6 +1416,8 @@ class Main(QMainWindow):
         QTimer.singleShot(50, self.fit)
 
     def side_follow(self, t):
+        if self.auto or self.syncing or not self.sync.isChecked():       # bez sinhronizācijas: tikai ar “↗ atvērt”
+            return
         if self.t2b.isVisible() and t is self.tabs.currentWidget():
             r = t.currentRow()
             if r >= 0 and t.item(r, 0):
@@ -1332,8 +1430,32 @@ class Main(QMainWindow):
             if x is not None and bt < x <= sec + .3:
                 best, bt = r, x
         if best is not None:
+            self.syncing = True
             self.t2b.selectRow(best)
+            self.syncing = False
             self.t2b.scrollToItem(self.t2b.item(best, 0), QAbstractItemView.PositionAtCenter)
+
+    def back_follow(self):
+        """Transkripts blakus -> rakstuvietu tabula: izvēlas rakstuvietu, kas ir šajā vietā, vai nākamo."""
+        if self.syncing or not self.res or not self.sync.isChecked() or not self.t2b.isVisible() or self.tabs.currentWidget() is not self.t1:
+            return
+        r = self.t2b.currentRow()
+        sec = self.t2b.item(r, 0).data(Qt.UserRole) if r >= 0 and self.t2b.item(r, 0) else None
+        if sec is None:
+            return
+        best, key = -1, None
+        for q in range(self.t1.rowCount()):
+            if self.t1.isRowHidden(q):
+                continue
+            h = self.res["hits"][self.ix(self.t1, q)]
+            k = (0, -h["start"]) if h["start"] - .3 <= sec <= h["end"] else (1, h["start"]) if h["start"] > sec else None
+            if k is not None and (key is None or k < key):
+                best, key = q, k
+        if best >= 0 and self.t1.currentRow() != best:
+            self.syncing = True
+            self.t1.selectRow(best)
+            self.t1.scrollToItem(self.t1.item(best, 0), QAbstractItemView.EnsureVisible)
+            self.syncing = False
 
     # ---- labošana ----
     def edit_ref(self, r):
@@ -1354,7 +1476,9 @@ class Main(QMainWindow):
         self.stop_sound()
         h = self.res["hits"][self.ix(self.t1, r)]
         x, ok = self.ask_text(f"Bībeles teksts titram: {h['ref']}", h["text"],
-                              "Izlabo vai saīsini tekstu tieši tā, kā tam jābūt titrā. Ja vajag, sāc ar (..). Tukšs = atjaunot oriģinālo tekstu.")
+                              "Izlabo vai saīsini tekstu tieši tā, kā tam jābūt titrā. Ja vajag, sāc ar (..). Programma šo tekstu vairs nesaīsina: "
+                              "ja tas neietilpst vienā titrā (4 rindas), tas tiek sadalīts vairākos. Tukša rinda = jauns titrs šajā vietā. "
+                              "Viss izdzēsts = atjaunot oriģinālo tekstu (automātiski).", breaks=True)
         if not ok:
             return
         log.info("Labots Bībeles teksts %s %s: %s", hms(h["start"]), h["ref"], x or "(atjaunots oriģinālais)")
@@ -1363,6 +1487,7 @@ class Main(QMainWindow):
             if f:
                 h.update(text=f[1], tr=self.trn())
             h.pop("own", None)
+            h.pop("pilns", None)
         elif x != h["text"]:
             h.update(text=x, own=True, conf="labots", note="teksts labots ar roku", sel=True)
         self.changed()
@@ -1386,23 +1511,96 @@ class Main(QMainWindow):
         a, z, _, _ = self.lines[self.ix(t or self.t2, r)]
         return a, z
 
+    def set_full(self, rows, on):
+        """on: titrā viss Bībeles teksts (programma nesaīsina, garu sadala). Citādi: atpakaļ uz automātisko."""
+        E = self.need_engine() if not on else None
+        for r in rows:
+            h = self.res["hits"][self.ix(self.t1, r)]
+            if on:
+                h.update(pilns=True, conf="labots", sel=True)
+            else:
+                h.pop("pilns", None)
+                if h.pop("own", None):
+                    f = E.lookup(h["ref"], self.trn())
+                    if f:
+                        h.update(text=f[1], tr=self.trn())
+            log.info("Titra teksts %s %s: %s", hms(h["start"]), h["ref"], "pilns" if on else "automātiski")
+        self.changed()
+
+    def pick_ref(self, h, title="Kura rakstuvieta šī ir?"):
+        """Ieteikumi pēc tur teiktā un konteksta, un lauks, kur ierakstīt pašam.
+        -> (atsauce, teksts, atslēga); () = bez rakstuvietas; None = atcelts."""
+        E = self.need_engine()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.stat.setText("Meklēju, kura rakstuvieta tur teikta (pirmajā reizē ielādē modeli)…")
+        QApplication.processEvents()
+        try:
+            A = E.alternatives(self.res, dict(h, key=None, text=""), check=True)
+        except Exception as e:
+            log.warning("Ieteikumus neizdevās atrast: %r", e)
+            A = []
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.stat.setText("")
+        d = QDialog(self)
+        d.setWindowTitle(title)
+        d.resize(900, 500)
+        t = table(["Atbilstība", "Rakstuvieta", "Kāpēc", "Bībeles teksts"], (3,))
+        for i, a in enumerate(A):
+            add(t, [f"{a[2]} %", a[0], a[4], a[1]], h["start"], i)
+            t.item(i, 0).setData(KEY, float(a[2]))
+        t.setSortingEnabled(True)
+        t.sortByColumn(0, Qt.DescendingOrder)
+        t.resizeRowsToContents()
+        if A:
+            t.selectRow(0)
+        e = QLineEdit(placeholderText="vai ieraksti pats, piemēram: Jāņa 3:16")
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel(f"Runā teikts ({I.fmt(h['start'])} – {I.fmt(h['end'])}): {h['said'] or '(nav vārdu)'}\n\n"
+                           "Ieteikumi pēc teiktā un tuvākā konteksta. Izvēlies (dubultklikšķis) vai ieraksti rakstuvietu pats.", wordWrap=True))
+        v.addWidget(t)
+        v.addWidget(e)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.addButton("Lietot", QDialogButtonBox.AcceptRole)
+        none = bb.addButton("Pievienot bez rakstuvietas (norādīšu vēlāk)", QDialogButtonBox.ActionRole)
+        st = {}
+        none.clicked.connect(lambda: (st.update(none=True), d.accept()))
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        t.cellDoubleClicked.connect(lambda *_: d.accept())
+        v.addWidget(bb)
+        if not self.wait(d, "ieteikumi", lambda: bool(e.text())):
+            return None
+        if st.get("none"):
+            return ()
+        if e.text().strip():
+            f = E.lookup(e.text(), self.trn())
+            if not f:
+                QMessageBox.warning(self, NAME, "Tādu rakstuvietu Bībelē neatradu: " + e.text())
+            return f or None
+        if t.currentRow() < 0:
+            return ()
+        a = A[t.item(t.currentRow(), 0).data(IDX)]
+        return E.lookup(a[0], self.trn()) or (a[0], a[1], a[3])
+
     def add_hit(self, a, z=None):
+        """Izlaista rakstuvieta: vispirms laiks (kur to saka), tad programma pati piedāvā, kura tā ir."""
         self.stop_sound()
-        x, ok = self.ask_line("Pievienot rakstuvietu", "Rakstuvieta, piemēram, Jāņa 3:16:")
-        if not ok or not x.strip():
-            return
-        f = self.need_engine().lookup(x, self.trn())
-        if not f:
-            return QMessageBox.warning(self, NAME, "Tādu rakstuvietu Bībelē neatradu: " + x)
-        got = TimeDialog(self, f"Kur runā par {f[0]}?", a or 0, z or min(self.res["duration"], (a or 0) + 6),
-                         "Norādi, kur runātājs šo vietu saka (titrs būs šajā laikā). Vari atskaņot un precizēt.").get()
+        got = TimeDialog(self, "Kur runātājs saka rakstuvietu?", a or 0, z or min(self.res["duration"], (a or 0) + 6),
+                         "Norādi sākumu un beigas (vari atskaņot un precizēt). Pēc tam programma piedāvās rakstuvietas pēc tur teiktā.").get()
         if not got:
             return
         s, e, words = got
-        log.info("Pievienota rakstuvieta %s %s", I.fmt(s), f[0])
-        self.res["hits"].append(dict(type="pievienota", key=f[2], text=f[1], conf="labots", note="pievienota ar roku", ref=f[0],
-                                     start=s, end=e, said=words, sel=True, tr=self.trn()))
-        self.res["hits"].sort(key=lambda h: h["start"])
+        h = dict(type="pievienota", key=[0, 0, 0, 0], text="", conf="labots", note="pievienota ar roku", ref="? (jānorāda)",
+                 start=s, end=e, said=words, sel=False, tr=self.trn())
+        f = self.pick_ref(h)
+        if f is None:
+            return
+        if f:
+            h.update(ref=f[0], text=f[1], key=f[2], sel=True)
+        log.info("Pievienota rakstuvieta %s %s", I.fmt(s), h["ref"])
+        self.res["hits"].append(h)
+        self.res["hits"].sort(key=lambda x: x["start"])
         self.changed()
 
     def span(self, a, z):
@@ -1437,6 +1635,62 @@ class Main(QMainWindow):
         log.info("Labota transkripta rinda %s: %s -> %s", hms(a0), txt, x)
         self.after_transcript_edit(a0, z0)
         self.changed()
+        self.learn(txt, x)
+
+    def ask_yes(self, text):
+        return QMessageBox.question(self, NAME, text) == QMessageBox.Yes
+
+    def learn(self, old, new):
+        """Mācās no transkripta labojumiem: ja vārds izlabots atkārtoti vai tāds pats ir vēl citur,
+        piedāvā izlabot visur un turpmāk labot pašai (lietotāja labojumi.txt)."""
+        import difflib
+        core = lambda w: re.sub(r"^\W+|\W+$", "", w)
+        A, B = [core(w) for w in old.split()], [core(w) for w in new.split()]
+        pairs = []
+        for op, a0, a1, b0, b1 in difflib.SequenceMatcher(None, [w.lower() for w in A], [w.lower() for w in B], autojunk=False).get_opcodes():
+            a, b = " ".join(A[a0:a1]), " ".join(B[b0:b1])
+            if op == "replace" and a1 - a0 <= 3 and 0 < b1 - b0 <= 3 and len(a) >= 4 and a.lower() != b.lower() and "=" not in a + b and "#" not in a + b:
+                pairs.append((a, b))
+        if not pairs:
+            return
+        f = I.global_dir() / "iemacitais.json"
+        try:
+            M = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            M = {}
+        known = {" ".join(x).lower() for x, _ in labot.rules()}
+        todo = []
+        for a, b in pairs:
+            k = f"{a.lower()} = {b}"
+            M[k] = M.get(k, 0) + 1
+            words = [core(w[0]).lower() for s in self.res["segments"] for w in s["words"]]
+            q = a.lower().split()
+            more = sum(words[i:i + len(q)] == q for i in range(len(words)))
+            if a.lower() not in known and (M[k] >= 2 or more):
+                todo.append((a, b, M[k], more))
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(M, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as e:
+            log.warning("Neizdevās saglabāt %s: %s", f, e)
+        for a, b, cnt, more in todo:
+            if not self.ask_yes(f"Tu izlaboji “{a}” → “{b}”" + (f" (jau {cnt}. reizi)" if cnt > 1 else "") + "."
+                                + (f"\nŠajā transkriptā “{a}” ir vēl {more} vietās." if more else "")
+                                + "\n\nVai izlabot visur šajā transkriptā un turpmāk labot pašai?\n"
+                                f"(Labojums tiks ierakstīts failā {I.user_rules().name}; to var atvērt Iestatījumos.)"):
+                continue
+            try:
+                with open(I.user_rules(), "a", encoding="utf-8") as u:
+                    u.write(f"\n{a} = {b}    # iemācīts {time.strftime('%Y-%m-%d')}")
+            except OSError as e:
+                log.warning("Neizdevās papildināt labojumu failu: %s", e)
+            rule = [(a.split(), b.split())]
+            for s in self.res["segments"]:
+                s["words"] = [list(w) for w in labot.clean(s["words"], rule)]
+            log.info("Iemācīts labojums: %s = %s (vēl %d vietas)", a, b, more)
+            self.after_transcript_edit(0, self.res["duration"])
+            self.changed()
+            self.stat.setText(f"Iemācīts: “{a}” → “{b}”. Izlabots vēl {more} vietās; turpmāk labosies pats. {K.nice('atsaukt')} atsauc izmaiņas transkriptā.")
 
     def to_transcript(self, sec):
         if sec is None or not self.res:
@@ -1689,7 +1943,7 @@ class Main(QMainWindow):
         self.stat.setText("Meklēju alternatīvas (pirmajā reizē ielādē modeli)…")
         QApplication.processEvents()
         try:
-            A = self.need_engine().alternatives(self.res, h)
+            A = self.need_engine().alternatives(self.res, h if any(h.get("key") or ()) else dict(h, key=None, text=""))
         finally:
             QApplication.restoreOverrideCursor()
         self.stat.setText("")
@@ -1743,7 +1997,7 @@ class Main(QMainWindow):
             for c in w.findChildren(QComboBox):                 # gari ceļi nepadara logu ekrāna platumā
                 c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
                 c.setMinimumContentsLength(24)
-            tabs.addTab(w, title)
+            tabs.addTab(w, title + ("  ● jauna versija" if title == "Atjaunināšana" and self.new_rel else ""))
         d.resize(860, 600)
         tabs.setCurrentIndex(getattr(self, "set_tab", 0))
         tabs.currentChanged.connect(lambda i: setattr(self, "set_tab", i))
@@ -2060,6 +2314,16 @@ class Main(QMainWindow):
         v.addWidget(res)
         found = {}
 
+        def show(rel):
+            found["rel"] = rel
+            new = atjauninat.newer(rel) or not atjauninat.key(inf.get("versija"))
+            note = rel["apraksts"].strip().replace("<", "&lt;").replace("\n", "<br>")
+            res.setText((f"<b>● Pieejama jaunāka versija {rel['versija']}</b> ({rel['izmers'] / 1e6:.1f} MB)." if atjauninat.newer(rel) else
+                         f"Jaunākā versija GitHub: {rel['versija']}." + (" Tev jau ir šī vai jaunāka." if atjauninat.key(inf.get("versija")) else
+                                                                     " Šī ir izstrādes kopija (bez numura)."))
+                        + (f"<br><br>{note}" if note else "") + (f"<br><a href='{rel['lapa']}'>Laidiena lapa</a>" if rel["lapa"] else ""))
+            get.setEnabled(new)
+
         def check():
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
@@ -2070,14 +2334,7 @@ class Main(QMainWindow):
                 return
             finally:
                 QApplication.restoreOverrideCursor()
-            found["rel"] = rel
-            new = atjauninat.newer(rel) or not atjauninat.key(inf.get("versija"))
-            note = rel["apraksts"].strip().replace("<", "&lt;").replace("\n", "<br>")
-            res.setText((f"<b>Pieejama versija {rel['versija']}</b> ({rel['izmers'] / 1e6:.1f} MB)." if atjauninat.newer(rel) else
-                         f"Jaunākā versija GitHub: {rel['versija']}." + (" Tev jau ir šī vai jaunāka." if atjauninat.key(inf.get("versija")) else
-                                                                     " Šī ir izstrādes kopija (bez numura)."))
-                        + (f"<br><br>{note}" if note else "") + (f"<br><a href='{rel['lapa']}'>Laidiena lapa</a>" if rel["lapa"] else ""))
-            get.setEnabled(new)
+            show(rel)
             I.put("atjauninat_parbaudits", time.strftime("%Y-%m-%d"), scope="global")
 
         def fetch():
@@ -2097,6 +2354,8 @@ class Main(QMainWindow):
         if not inf.get("repo"):
             chk.setEnabled(False)
             res.setText("Šai kopijai nav norādīts GitHub repozitorijs (versija.json).")
+        if self.new_rel:
+            show(self.new_rel)
         auto = QCheckBox("Startējot reizi dienā pārbaudīt, vai ir jaunāka versija (tikai paziņo)")
         auto.setChecked(bool(I.get("atjauninat_auto")))
         auto.toggled.connect(lambda x: I.put("atjauninat_auto", bool(x), scope="global"))
@@ -2109,7 +2368,51 @@ class Main(QMainWindow):
         c = QPushButton("Izveidot atjauninājuma failu no šīs programmas…")
         c.clicked.connect(lambda: self.make_update(d))
         v.addWidget(c, 0, Qt.AlignLeft)
+        v.addSpacing(14)
+        v.addWidget(QLabel("<b>Ja kaut kas nestrādā:</b> sagatavo ziņojumu (žurnāls, iestatījumi un atvērtā projekta dati vienā .zip failā) "
+                           "un nosūti to izstrādātājam. Programma pati neko nekur nesūta.", wordWrap=True, textFormat=Qt.RichText))
+        r = QPushButton("Sagatavot problēmas ziņojumu…")
+        r.clicked.connect(lambda: self.bug_report(d))
+        v.addWidget(r, 0, Qt.AlignLeft)
         v.addStretch()
+
+    def bug_report(self, parent):
+        txt, ok = QInputDialog.getMultiLineText(parent, "Problēmas ziņojums", "Apraksti īsi, kas notika un ko darīji pirms tam:")
+        if not ok:
+            return
+        p, _ = QFileDialog.getSaveFileName(parent, "Kur saglabāt ziņojumu", str(Path.home() / "Desktop" / f"RVM zinojums {time.strftime('%Y-%m-%d %H-%M')}.zip"),
+                                           "Zip (*.zip)")
+        if not p:
+            return
+        try:
+            n = self.make_report(p, txt)
+        except OSError as e:
+            return QMessageBox.warning(parent, NAME, f"Neizdevās izveidot ziņojumu: {e}")
+        log.info("Sagatavots problēmas ziņojums: %s (%d faili)", p, n)
+        reveal(p)
+        QMessageBox.information(parent, NAME, f"Ziņojums saglabāts:\n{p}\n\nTajā ir: tavs apraksts, žurnāls, iestatījumi un atvērtā projekta dati "
+                                "(transkripts un rakstuvietas; bez skaņas un bez interneta atslēgām).\n\n"
+                                "Nosūti šo failu izstrādātājam (e-pasts vai WhatsApp). Programma pati neko nekur nesūta.")
+
+    def make_report(self, p, txt):
+        """Viens .zip ar visu, kas vajadzīgs kļūdas atrašanai. -> failu skaits."""
+        import platform, zipfile
+        self.flush()
+        inf = atjauninat.info()
+        with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("apraksts.txt", f"{txt}\n\nVersija: {inf.get('versija')}\nProgramma: {HERE}\nWindows: {platform.platform()}\n"
+                       f"Projekts: {self.folder}\nVEGAS: {self.res.get('veg') if self.res else ''}\nLaiks: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+            for f in sorted(zurnals.FILE.parent.glob(zurnals.FILE.name + "*")):
+                z.write(f, f"zurnals/{f.name}")
+            for f, name in ((I.F, "iestatijumi.json"), (HERE / "versija.json", "versija.json"), (I.user_rules(), "labojumi.txt"),
+                            (I.global_dir() / "iemacitais.json", "iemacitais.json")):
+                if Path(f).is_file():
+                    z.write(f, name)
+            if self.folder:
+                for name in ("projekts.json", "rakstvietas.csv", "vegas.txt", "vegas_kluda.txt"):
+                    if (Path(self.folder) / name).is_file():
+                        z.write(Path(self.folder) / name, f"projekts/{name}")
+            return len(z.namelist())
 
     def auto_update_check(self):
         """Reizi dienā fonā: ja GitHub ir jaunāka versija, paziņo statusa rindā. Qt tīkls: bez pavedieniem, Windows sertifikāti."""
@@ -2141,6 +2444,10 @@ class Main(QMainWindow):
         I.put("atjauninat_parbaudits", time.strftime("%Y-%m-%d"), scope="global")
         if rel and atjauninat.newer(rel):
             log.info("Pieejama versija %s", rel["versija"])
+            self.new_rel = rel
+            self.setup_btn.setText("Iestatījumi…  ● jauna versija")
+            self.setup_btn.setStyleSheet("font-weight:600;")
+            self.setup_btn.setToolTip(f"Pieejama jaunāka versija {rel['versija']}: Iestatījumi → Atjaunināšana.")
             self.stat.setText(f"Pieejama jaunāka versija {rel['versija']}: Iestatījumi → Atjaunināšana.")
 
     def make_update(self, parent):
@@ -2307,10 +2614,30 @@ class Main(QMainWindow):
         self.store()
         self.busy(False)
 
+    def veg_link(self, href):
+        if href == "v" and self.cur_veg():
+            reveal(self.res["veg"])
+        else:
+            self.choose_veg()
+
+    def choose_veg(self):
+        """Tikai izvēlas VEGAS projektu šim darbam: neko nenolasa un neraksta. Izvēle saglabājas RVM projektā."""
+        if not self.editing():
+            return
+        f, _ = QFileDialog.getOpenFileName(self, "VEGAS projekts šim darbam", self.veg_dir(), "VEGAS projekts (*.veg)")
+        if not f:
+            return
+        log.info("Izvēlēts VEGAS projekts (bez darbības): %s", f)
+        self.set_veg(f)
+        self.commit()
+        self.stat.setText(f"VEGAS projekts šim darbam: {f}. “Uz VEGAS” liks tajā, “No VEGAS” lasīs no tā.")
+
     def veg_menu(self, m, to):
         m.clear()
         m.setToolTipsVisible(True)
         cur = self.cur_veg()
+        m.addAction("Tikai izvēlēties VEGAS projektu šim darbam (neko nedarot)…", self.choose_veg)
+        m.addSeparator()
         if to:
             if cur:
                 m.addAction(f"Esošā projektā: {Path(cur).name}", lambda: self.to_vegas("old", cur)).setToolTip(cur)
@@ -2442,8 +2769,11 @@ class Main(QMainWindow):
 
     def to_vegas(self, mode=None, f=None):
         self.stop_sound()
+        log.info("Uz VEGAS nospiests (veids %s, fails %s, saturs %s, atvērti logi: %s)", mode, f or self.cur_veg(), I.get("uz_vegas"),
+                 [d.property("rvm") for d, _ in self.dlgs])
         if not self.editing():
-            return
+            log.info("  nedaru: %s", "nav projekta" if self.res is None else "notiek apstrāde")
+            return self.stat.setText("“Uz VEGAS” varēs lietot, kad apstrāde būs pabeigta." if self.res else "Vispirms atver projektu.")
         self.flush()
         if not any(h["sel"] for h in self.res["hits"]) and not any(x["sel"] for x in self.res["frazes"]):
             return QMessageBox.information(self, NAME, "Nav atzīmēta neviena rinda.")
@@ -2452,6 +2782,7 @@ class Main(QMainWindow):
         theme, kind, ok = self.ask_theme()
         titles, rv = kind != "markieri", kind != "titri"
         if not ok:
+            log.info("  atcelts tēmas logā (vai projekts pa to laiku nomainīts)")
             return
         self.res["tema"] = theme
         self.store()
@@ -2565,11 +2896,21 @@ if __name__ == "__main__":
     if tr.load("qtbase_lv", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(tr)
     app.setWindowIcon(QIcon(str(HERE / "logo.ico")))
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    mutex = k32.CreateMutexW(None, False, "RakstuVietuMeistars_darbojas")
+    again = ctypes.get_last_error() == 183                            # iepriekšējā kopija vēl nav aizvērusies
     m = Main()
     m.showMaximized() if m.maxed else m.show()
+    log.info("Logs atvērts %.1f s pēc palaišanas%s", time.time() - _T0, " (vēl darbojas cita programmas kopija!)" if again else "")
+    if again:
+        m.stat.setText("Uzmanību: vēl darbojas cita šīs programmas kopija (vai iepriekšējā vēl aizveras). Tas var palēnināt darbu.")
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg.lower().endswith(".json") and Path(arg).is_file():     # projekts.json (piem., uzvilkts uz ikonas)
         m.load_project(arg)
     elif arg and Path(arg).is_file():                              # audio failu var uzvilkt arī uz programmas ikonas
         m.start(arg)
-    sys.exit(app.exec())
+    rc = app.exec()
+    log.info("Process beidzas")
+    zurnals.logging.shutdown()
+    os._exit(rc)                               # uzreiz: lai fonā nepaliek karājamies process ar ielādētiem modeļiem (lēns nākamais starts)

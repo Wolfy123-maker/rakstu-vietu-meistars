@@ -1,5 +1,5 @@
 """Audio -> transkripts -> rakstvietas -> faili. Var lietot arī bez loga:  python engine.py audio.mp3"""
-import csv, json, os, site, sys
+import csv, json, os, re, site, sys
 from pathlib import Path
 import numpy as np
 from bible import Bible, fold, label, ROOT
@@ -259,6 +259,25 @@ class Engine:
         fs = fold(said)
         if len(fs.split()) >= 2:
             cand.update(keys[i] for _, _, i in process.extract(fs, folded, scorer=fuzz.partial_ratio, limit=40))
+        # vārdu sakritība: cik daudz no teiktā (retākie vārdi sver vairāk) ir pantā - atrod arī brīvi citētu pantu
+        if not hasattr(self, "_lex"):
+            import math
+            from collections import defaultdict
+            inv = defaultdict(list)
+            for i, t in enumerate(folded):
+                for st in {w[:5] for w in re.findall(r"[^\W\d_]{4,}", t)}:
+                    inv[st].append(i)
+            self._lex = (inv, {st: math.log(1 + len(folded) / len(v)) for st, v in inv.items()}, math.log(1 + len(folded)))
+        inv, idf, top = self._lex
+        Q = {w[:5] for w in re.findall(r"[^\W\d_]{4,}", fs)}
+        tot = sum(idf.get(st, top) for st in Q) or 1.0
+        lexs, hits_n = {}, {}
+        for st in Q:
+            for i in inv.get(st, ()):
+                lexs[i] = lexs.get(i, 0.0) + idf[st]
+                hits_n[i] = hits_n.get(i, 0) + 1
+        lex = {keys[i]: v / tot for i, v in lexs.items() if hits_n[i] >= min(3, len(Q))}
+        cand.update(sorted(lex, key=lambda k: -lex[k])[:40])
         k0 = h.get("key") or ()
         if len(k0) == 4 and all(k0[:3]):                                   # blakus panti
             cand.update((k0[0], k0[1], v) for v in range(max(1, k0[2] - 2), k0[3] + 3))
@@ -271,11 +290,15 @@ class Engine:
             i = row.get(k)
             e = S[:, i] if i is not None else np.full(len(S), .8)
             fz = fuzz.WRatio(fs, fold(t)) if len(fs.split()) >= 2 else 0
+            if len(fs) >= 12:                                          # īss citāts garā pantā: der arī panta daļa
+                fz = max(fz, fuzz.partial_ratio(fs, fold(t)) - 5)
+            lx = lex.get(k, 0.0) if len(Q) >= 3 else 0.0
             w = (20, 15, 5, 25) if len(e) > 3 else (30, 20, 10)
             p = 35 * fz / 100 + sum(w[j] * norm(e[j], j) for j in range(len(w)))
             p = p * 100 / (35 + sum(w))
+            p = max(p, 30 + 68 * lx) if lx >= .45 else p                  # liela daļa teikto vārdu ir tieši šajā pantā
             par = len(e) > 3 and e[3] >= .895 and fuzz.token_set_ratio(fold(h["text"]), fold(t)) >= 58   # paralēlā vieta: tas pats teksts citur
-            why = "paralēlā vieta" if par else "vārdi sakrīt" if fz >= 80 else "tuvais konteksts" if norm(e[1], 1) > .5 else "nozīme līdzīga"
+            why = "paralēlā vieta" if par else "vārdi sakrīt" if fz >= 80 or lx >= .6 else "tuvais konteksts" if norm(e[1], 1) > .5 else "nozīme līdzīga"
             out.append((label(k[0], k[1], k[2], None), t, round(min(99, p + 30 * par)), [k[0], k[1], k[2], k[2]], why) + ((bool(cur),) if check else ()))
         if check:                                                          # runātājs vietu nosauc pats: tā ir pareizā
             ws_ = [w for w in ws if h["start"] - 3 <= w[1] <= h["end"] + 1]

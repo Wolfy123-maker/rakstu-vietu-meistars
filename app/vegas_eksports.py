@@ -14,6 +14,8 @@ def merged(hits):
         p = H[-1] if H else None
         if p and p["ref"] == h["ref"] and h["start"] - p["end"] < 10:
             p["end"] = max(p["end"], h["end"])
+            if veg_veidne.fixed(h) and not veg_veidne.fixed(p):    # ar roku labotais teksts ir svarīgāks
+                p.update(text=h["text"], own=h.get("own"), pilns=h.get("pilns"))
             p["text"] = p["text"] or h["text"]
             p["said"] += " " + h["said"]
             if h["type"] == "citāts":
@@ -27,6 +29,11 @@ def merged(hits):
     return H
 
 
+def words(res):
+    """Visi transkripta vārdi [(vārds, sākums, beigas)] pēc laika: titru dalīšanai pa runātāja pauzēm."""
+    return sorted(((w[0], w[1], w[2]) for s in res.get("segments", []) for w in s["words"]), key=lambda w: w[1])
+
+
 def srt_time(t):
     n = round(t * 1000)
     return f"{n // 3600000:02}:{n // 60000 % 60:02}:{n // 1000 % 60:02},{n % 1000:03}"
@@ -34,7 +41,7 @@ def srt_time(t):
 
 def write(res, d):
     d = Path(d)
-    T, marks = veg_veidne.layout(merged(res["hits"]))
+    T, marks = veg_veidne.layout(merged(res["hits"]), words=words(res))
     one = lambda s: re.sub(r"\s+", " ", s).strip()
     rows = [f"RVM1\t{Path(res['path']).name}"]
     rows += [f"RAKSTVIETA\t{a:.3f}\t{z:.3f}\t\t{'|'.join(map(one, t))}" for a, z, t in T]
@@ -51,7 +58,7 @@ def timeline(parts, titles=True, marks_=True):
     one = lambda s: re.sub(r"\s+", " ", s).strip()
     T, marks, off = [], [], 0.0
     for res in parts:
-        t, m = veg_veidne.layout(merged(res["hits"]), named=not titles)
+        t, m = veg_veidne.layout(merged(res["hits"]), named=not titles, words=words(res))
         T += [(a + off, z + off, x) for a, z, x in t] if titles else []
         marks += [(a + off, x) for a, x in m] if marks_ else []
         marks += [(f["start"] + off, f"{f['kind'].upper()}: {one(f['title'])[:60]}", f["end"] - f["start"])   # zaļš reģions visai frāzei
@@ -111,7 +118,7 @@ def into(parts, proj, theme="", pick=None, titles=True, rv=True):
             for s, o, n in C:
                 if o - .05 <= t < o + n:
                     return s + max(0.0, t - o), s + n
-        t, m = veg_veidne.layout(merged(res["hits"]), named=not titles)
+        t, m = veg_veidne.layout(merged(res["hits"]), named=not titles, words=words(res))
         for a, z, x in (t if titles else []):
             A = at(a)
             if A:

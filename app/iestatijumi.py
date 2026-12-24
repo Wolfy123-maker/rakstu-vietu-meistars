@@ -21,7 +21,7 @@ TULKOJUMI = {"1965": "1965. g. (bibele.lv)", "2012": "2012. g.", "Gliks": "Glika
 DEF = dict(rezultati="", labojumi="", zurnals="", saglabasana="uzreiz",
            laiks="laiks", fps=25.0, tulkojums="1965", transkripts_blakus=False, uz_vegas="abi", no_vegas="abi", solis=0.0,
            runas_ierice="auto", valodas_ierice="auto", elevenlabs=True, pavedieni=0, rezerve=10, prioritate="zema", atjauninat_auto=True, atjauninat_parbaudits="",
-           taustini={}, pedejie_projekti=[], pedejie_veg=[], logi={})
+           taustini={}, pedejie_projekti=[], pedejie_veg=[], logi={}, kolonnas={}, sinhronizet=False)
 PER_PROJECT = ("tulkojums", "laiks", "fps", "uz_vegas", "no_vegas", "solis")     # šos var iestatīt atsevišķi katram projektam
 SAGLABASANA = {"uzreiz": "Uzreiz pēc katras izmaiņas", "minute": "Reizi minūtē", "izslegts": "Izslēgta (saglabā Ctrl+S; aizverot jautā)"}
 IERICE = {"auto": "Automātiski (NVIDIA GPU, ja ir)", "gpu": "NVIDIA GPU", "cpu": "Tikai procesors"}
@@ -48,6 +48,8 @@ APRAKSTS = {
     "solis": "Laika logā: cik sekundes pieliek vai atņem bultiņas un ritenis. 0 = precīzi (1 kadrs vai 0,01 s).",
     "pedejie_projekti": "Pēdējie atvērtie projekti (programma raksta pati).",
     "pedejie_veg": "Pēdējie VEGAS projekti, ar ko strādāts (programma raksta pati).",
+    "kolonnas": "Paslēptās kolonnas katrā tabulā (labais klikšķis uz kolonnu virsrakstiem).",
+    "sinhronizet": "true = blakus transkripts un rakstuvietu tabula seko viens otram; false = transkripts pārvietojas tikai ar \"atvērt\".",
     "logi": "Logu izmēri un novietojums [x, y, platums, augstums] (programma raksta pati).",
 }
 

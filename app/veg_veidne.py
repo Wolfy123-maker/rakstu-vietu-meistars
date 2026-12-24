@@ -11,6 +11,8 @@ GEN = bytes.fromhex("9d78e80f470c2a44afb00daf97669317")           # (Legacy) Tex
 MEDIA, MEDIAS, EVENTS, EVENT = "5d2d8fb2", "5b2d8fb2", "49076c4d", "4a076c4d"
 MARKS, MARK = "f40e0290", "5662f7ab"
 RIGHT, CHARS = 36.0, 78                                            # rindas lielākais platums (em) un garums (zīmes)
+MAXL = 4                                                           # vairāk rindu vienā titrā veidnē nav (Y)
+BREAK = "\n\n"                                                    # lietotāja likta titra robeža labotā tekstā
 Y = {1: .847, 2: .847, 3: .8122, 4: .7557}                          # no veidnes
 # Arial Bold zīmju platumi (1/1000 em), lai teksta kreisā mala vienmēr ir tajā pašā vietā kā veidnē
 _W = dict(zip(" !\"#$%&'()*+,-./0123456789:;<=>?@", (278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, *[556] * 10, 333, 333, 584, 584, 584, 611, 975)))
@@ -436,26 +438,13 @@ def short(text, said, fits):
     return t, best[1] > 0
 
 
-def pages(h, said):
-    """Viena rakstvieta -> saraksts ar lapām (katrā 1-3 rindas, beigās /Grāmata n:p/)."""
-    ref = f"/{show_ref(h['ref'])}/"
-    t, cut, end = quotes(old_text(h)), False, False
-    tail = "\N{NO-BREAK SPACE}"
-    glue = lambda s: [x.replace(tail, " ") for x in wrap(s + " " + ref.replace(" ", tail))]
-    if not t:
-        return [[ref]]
-    own = h.get("own")                                              # teksts labots ar roku: rāda tieši tā
-    if said and h["type"] == "citāts" and not own:
-        t, cut, end = part(t, said)
-        if 2 < len(glue(t)) <= 3:                                     # kā Daniela titros: tikai teiktā daļa, 1-2 rindas
-            t2, c2 = short(t, said, lambda x: len(glue("(..) " + x)) <= 2)
-            if t2 != t:
-                t, cut, end = t2, cut or c2, True
-    if h["type"] != "citāts" and not own and len(glue("(..) " + t)) > 2:          # atstāstījums: kā draudzes titros, tikai teiktā daļa, 1-2 rindas
-        t, c2 = short(t, said or "", lambda x: len(glue("(..) " + x)) <= 2)
-        cut, end = cut or c2, True
-    t = clean(t) if cut or end else t
-    cut = cut or t[:1].islower()                                    # pants sākas teikuma vidū
+def fixed(h):
+    """Teksts, ko programma nedrīkst pati saīsināt: labots ar roku, nolasīts no VEGAS vai lietotājs tā izvēlējies."""
+    return bool(h.get("own") or h.get("pilns"))
+
+
+def _finish(t, cut):
+    """Titra teksts kā pabeigts teikums: pēdiņas, beigu pieturzīme, (..) nogrieztam sākumam."""
     while t.count("”") > t.count("“"):                              # runa sākās iepriekšējā pantā: aizverošā pēdiņa lieka
         i = len(t) - 1 if t.endswith("”") else t.index("”")
         t = t[:i] + t[i + 1:]
@@ -468,52 +457,169 @@ def pages(h, said):
     elif t[-1:] not in ".?!”…)":
         t += "."
     t += "”" * (t.count("“") > t.count("”"))                       # runa turpinās nākamajā pantā: aizver pēdiņas
-    if cut:
+    if cut and not t.startswith("(..)"):
         k = 1 if t[:1] == "“" else 0
         t = "(..) " + t[:k] + t[k:k + 1].upper() + t[k + 1:]
-    if len(glue(t)) <= 3:
-        return [plain(glue(t))]
-    out, cur = [], ""                                             # garu vietu sadala pa teikumiem vai frāzēm
-    bits = re.findall(r"\S.*?(?:[.?!;]+[”\"]?(?=\s|$)|$)", t)
-    small = []
-    for b in bits:
-        small += [b] if len(glue(b)) <= 3 else re.findall(r"\S.*?(?:[,:–](?=\s|$)|$)", b)
-    for b in small:
-        if cur and len(glue(cur + " " + b)) > 3:
-            out.append(cur)
-            cur = b
+    return t
+
+
+def _pauses(bits, words):
+    """Katrai robežai aiz gabala i: cik ilgi runātājs tur klusē vai runā ko citu (sek.) un kad sāk nākamo gabalu.
+    words: [(vārds, sākums, beigas)] rakstuvietas laikā. -> ([pauze], [nākamā gabala sākuma laiks vai None])"""
+    n = len(bits)
+    if not words or n < 2:
+        return [0.0] * n, [None] * n
+    st = lambda x: fold(x)[:5]
+    tok, own = [], []
+    for i, b in enumerate(bits):
+        for w in re.findall(r"\w+", b):
+            tok.append(st(w))
+            own.append(i)
+    W = [st(re.sub(r"\W", "", w[0])) for w in words]
+    m = {}
+    for blk in SequenceMatcher(None, tok, W, autojunk=False).get_matching_blocks():
+        for k in range(blk.size):
+            m[blk.a + k] = blk.b + k
+    last, first = {}, {}                                            # gabals -> pēdējais / pirmais sadzirdētais vārds
+    for t, w in sorted(m.items()):
+        first.setdefault(own[t], w)
+        last[own[t]] = w
+    P, T = [0.0] * n, [None] * n
+    for i in range(n - 1):
+        a = next((last[k] for k in range(i, -1, -1) if k in last), None)
+        z = next((first[k] for k in range(i + 1, n) if k in first), None)
+        if a is not None and z is not None and z > a:
+            P[i] = max(0.0, words[z][1] - words[a][2])
+        if i + 1 in first:
+            T[i] = words[first[i + 1]][1]
+    return P, T
+
+
+def split(t, fits, words=None, ends=()):
+    """Garu tekstu sadala titros tā, lai nekas nepazūd: vispirms tur, kur runātājs ietur pauzi vai iestarpina savus vārdus,
+    panta vai teikuma beigās; ja tāda vietas nav - aiz komata. -> [(teksts, sākuma laiks vai None)]"""
+    bits = []
+    for b in re.findall(r"\S.*?(?:[.?!;]+[”\"]?(?=\s|$)|$)", t):
+        if fits(b):
+            bits.append(b)
+            continue
+        for c in re.findall(r"\S.*?(?:[,:–](?=\s|$)|$)", b):       # teikums par garu: pa frāzēm
+            if fits(c):
+                bits.append(c)
+                continue
+            cur = ""                                               # frāze bez pieturzīmēm par garu: pa vārdiem
+            for w in c.split():
+                if cur and not fits(cur + " " + w):
+                    bits.append(cur)
+                    cur = w
+                else:
+                    cur = (cur + " " + w).strip()
+            bits.append(cur)
+    n = len(bits)
+    P, T = _pauses(bits, words)
+    tails = {" ".join(re.findall(r"\w+", fold(e))[-2:]) for e in ends}
+    gain = []
+    for i, b in enumerate(bits):
+        g = min(P[i], 4.0) * 2
+        g += 2.0 if re.search(r"[.?!][”\"]?$", b) else 1.0 if b.endswith(";") else .3 if re.search(r"[,:–]$", b) else 0
+        g += 1.5 if " ".join(re.findall(r"\w+", fold(b))[-2:]) in tails else 0      # panta beigas
+        gain.append(g)
+    INF = (10 ** 9, 0.0)
+    best, prev = [INF] * (n + 1), [0] * (n + 1)
+    best[0] = (0, 0.0)
+    for z in range(1, n + 1):                                      # mazāk titru; starp vienādiem - labākās robežas
+        for a in range(z - 1, -1, -1):
+            if not fits(" ".join(bits[a:z])):
+                break
+            c = (best[a][0] + 1, best[a][1] - (gain[a - 1] if a else 0))
+            if c < best[z]:
+                best[z], prev[z] = c, a
+    cuts, z = [], n
+    while z > 0:
+        cuts.append((prev[z], z))
+        z = prev[z]
+    return [(" ".join(bits[a:z]), T[a - 1] if a else None) for a, z in reversed(cuts)]
+
+
+def pages(h, said, words=None, times=False):
+    """Viena rakstvieta -> saraksts ar titriem (katrā 1-4 rindas, beigās /Grāmata n:p/). Teksts nekad netiek izmests:
+    garš teksts tiek sadalīts vairākos titros. times=True: -> ([titri], [katra titra sākuma laiks vai None])."""
+    ref = f"/{show_ref(h['ref'])}/"
+    tail = "\N{NO-BREAK SPACE}"
+    glue = lambda s: [x.replace(tail, " ") for x in wrap(s + " " + ref.replace(" ", tail))]
+    out = lambda P, T: (P, T) if times else P
+    src = old_text(h)
+    if not src.strip():
+        return out([[ref]], [None])
+    fix = fixed(h)                                                  # teksts labots ar roku: rāda tieši tā
+    chunks = [quotes(x) for x in src.split(BREAK) if x.strip()] if fix else [quotes(src)]
+    t, cut, end = chunks[0], False, False
+    if not fix:
+        if said and h["type"] == "citāts":
+            t, cut, end = part(t, said)
+            if 2 < len(glue(t)) <= 3:                                 # kā Daniela titros: tikai teiktā daļa, 1-2 rindas
+                t2, c2 = short(t, said, lambda x: len(glue("(..) " + x)) <= 2)
+                if t2 != t:
+                    t, cut, end = t2, cut or c2, True
+        if h["type"] != "citāts" and len(glue("(..) " + t)) > 2:      # atstāstījums: kā draudzes titros, tikai teiktā daļa, 1-2 rindas
+            t, c2 = short(t, said or "", lambda x: len(glue("(..) " + x)) <= 2)
+            cut, end = cut or c2, True
+        t = clean(t) if cut or end else t
+        chunks = [t]
+    ends = []
+    k = h.get("key") or ()
+    if len(k) == 4 and all(k) and k[3] > k[2]:                      # vairāki panti: katra panta beigas ir laba robeža
+        global _bible
+        _bible = _bible or Bible()
+        ends = [x for x in (_bible.text(k[0], k[1], v) for v in range(k[2], k[3])) if x]
+    P, T = [], []
+    for ci, c in enumerate(chunks):
+        c = _finish(c, (cut or c[:1].islower()) if ci == 0 else c[:1].islower())
+        if len(glue(c)) <= MAXL:
+            parts = [(c, None)]
         else:
-            cur = (cur + " " + b).strip()
-    out.append(cur)
-    r = []
-    for i, s in enumerate(out):
-        s = s.strip().rstrip(",;:–- ")                              # katrs titrs kā pabeigts teikums (kā Daniela titros)
-        if i and s[:1].islower():
-            s = "(..) " + s[:1].upper() + s[1:]
-        if s[-1:] not in ".?!”…)":
-            s += "."
-        s += "”" * (s.count("“") > s.count("”"))
-        x = wrap(s + " " + ref.replace(" ", tail))
-        r.append(plain([y.replace(tail, " ") for y in x]))
-    return r
+            parts = split(c, lambda x: len(glue("(..) " + x)) <= MAXL, words, ends)
+        for i, (s, at) in enumerate(parts):
+            if len(parts) > 1:
+                s = _finish(s, i > 0 and s[:1].islower())
+            P.append(plain(glue(s)))
+            T.append(at)
+    return out(P, T)
 
 
-def layout(H, named=False):
-    """Atzīmētās rakstvietas (bez pārklāšanās) -> lapas ar laikiem un marķieri."""
+def around(words, a, z):
+    """Vārdi [(vārds, sākums, beigas)] laikā a..z (words sakārtoti pēc laika)."""
+    if not words:
+        return []
+    import bisect
+    i = bisect.bisect_left(words, a - .6, key=lambda w: w[1])
+    j = bisect.bisect_right(words, z + .6, key=lambda w: w[1])
+    return words[i:j]
+
+
+def layout(H, named=False, words=None):
+    """Atzīmētās rakstvietas (bez pārklāšanās) -> titri ar laikiem un marķieri. Neviens titrs netiek izmests:
+    ja runātājs vietu pasaka ātri, titri paliek īsāki (bet ne īsāki par MIN), un beigas pavirzās līdz nākamajai rakstuvietai."""
     P, marks = [], []
+    MIN = 1.5
     for i, h in enumerate(H):
         nxt = H[i + 1]["start"] if i + 1 < len(H) else 1e9
-        pg = pages(h, h["said"])
-        if h["type"] != "citāts":
-            pg = pg[:1 if len(pg) > 4 else 2]                     # tikai nosaukta vieta: parāda sākumu
-        end = min(nxt - .2, max(h["end"] + 1, h["start"] + 4 * len(pg)), h["start"] + 10 * len(pg))   # titrs ~ tik ilgi, cik runā
-        end = max(end, h["start"] + 1)
-        k = max(1, min(len(pg), int((end - h["start"]) / 3)))
-        if k < len(pg):
-            pg = pg[:k]
-        d = (end - h["start"]) / k
+        pg, at = pages(h, h["said"], around(words, h["start"], h["end"]), times=True)
+        n = len(pg)
+        end = min(nxt - .2, max(h["end"] + 1, h["start"] + 4 * n), h["start"] + 10 * n)   # titrs ~ tik ilgi, cik runā
+        end = max(end, h["start"] + 1, min(nxt - .2, h["start"] + MIN * n))
+        t = [h["start"]] + [None] * (n - 1)
+        for j in range(1, n):                                       # titrs mainās tad, kad runātājs sāk nākamo gabalu
+            x = at[j]
+            if x is not None and t[j - 1] is not None and t[j - 1] + MIN <= x <= end - MIN * (n - j):
+                t[j] = x
+        for j in range(1, n):                                       # kur laiks nav zināms: vienmērīgi starp zināmajiem
+            if t[j] is None:
+                k = next((q for q in range(j + 1, n) if t[q] is not None), None)
+                hi = t[k] if k is not None else end
+                t[j] = t[j - 1] + (hi - t[j - 1]) / ((k if k is not None else n) - j + 1)
         for j, x in enumerate(pg):
-            P.append((h["start"] + j * d, h["start"] + (j + 1) * d, x))
+            P.append((t[j], t[j + 1] if j + 1 < n else end, x))
         marks += [(h["start"], f"rv {h['ref']}" if named else "rv"), (end, "/")]                  # kā draudzes projektos: sākums un beigas
     return P, marks
 
