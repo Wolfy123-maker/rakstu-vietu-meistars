@@ -78,3 +78,22 @@ def download(rel, dest, timeout=60):
     if Path(dest).stat().st_size != rel["izmers"]:
         raise RuntimeError("lejupielāde nepilnīga")
     return Path(dest)
+
+
+def swap_script(root, pid, old, start):
+    """Windows skripts, kas pēc programmas aizvēršanās nomaina mapi app ar app_jauns.
+    Ja kāds solis neizdodas, vecā mape app tiek atlikta atpakaļ, un programma startē ar veco versiju."""
+    sysdir = "%SystemRoot%\\System32\\"
+    return ("@echo off\r\nchcp 65001 >nul\r\n"
+            f":w\r\n{sysdir}tasklist.exe /FI \"PID eq {pid}\" | {sysdir}find.exe \"{pid}\" >nul && ({sysdir}PING.EXE -n 2 127.0.0.1 >nul & goto w)\r\n"
+            f'cd /d "{root}"\r\n'
+            "set N=0\r\n"
+            f":a\r\nrename app {old}\r\n"                                   # mape vēl aizņemta: mēģina līdz 10 reizēm
+            f"if exist app (set /a N+=1 & if %N% LSS 10 ({sysdir}PING.EXE -n 2 127.0.0.1 >nul & goto a))\r\n"
+            "if exist app goto fail\r\n"
+            "rename app_jauns app\r\n"
+            f"if not exist app\\main.py (if exist app rename app app_bojats_{old[11:]}) & rename {old} app & goto fail\r\n"
+            "echo ok> atjauninasana.txt\r\ngoto run\r\n"
+            ":fail\r\necho neizdevas> atjauninasana.txt\r\n"
+            f":run\r\n{start}\r\n")
+

@@ -7,7 +7,7 @@ Lietotāja faili ir atsevišķi:
     rezultati\\Global\\ - labojumi.txt (paša vārdu labojumi) un zurnals.log (abu vietu var mainīt)
 Šeit arī laika rādīšana kā VEGAS laika joslā (Ruler Time Format).
 """
-import ctypes, json, os, re, shutil
+import ctypes, json, os, re, shutil, time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -74,6 +74,7 @@ USER = documents() / "Rakstu vietu meistars"
 PORTABLE = APP / "iestatijumi.json"                   # ja šis fails ir programmas mapē, Dokumenti netiek lietoti
 F = PORTABLE if PORTABLE.exists() else USER / "iestatijumi.json"
 _cache = None
+BOJATS = None                                         # bojāta iestatījumu faila kopija (ja tāds atrasts startējot)
 PROJ = None                                           # atvērtā projekta iestatījumi (dict projekts.json iekšā) vai None
 on_project = None                                     # izsauc, kad mainīts projekta iestatījums (lai saglabātu projektu)
 
@@ -83,8 +84,17 @@ def _load():
     if _cache is None:
         try:
             _cache = json.loads(F.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if not isinstance(_cache, dict):
+                raise ValueError("nav vārdnīca")
+        except (OSError, ValueError) as e:
             _cache = {}
+            if F.exists() and not isinstance(e, FileNotFoundError):     # fails ir, bet nav nolasāms: saglabā kopiju, nepārraksta klusi
+                global BOJATS
+                try:
+                    BOJATS = F.with_name(f"iestatijumi.bojats_{time.strftime('%Y%m%d_%H%M%S')}.json")
+                    shutil.copy2(F, BOJATS)
+                except OSError:
+                    BOJATS = F
             old = APP / "cache" / "iestatijumi.json"                 # iepriekšējā vieta
             if old.exists():
                 try:
@@ -145,7 +155,9 @@ def _write():
     d.pop("_apraksts", None)
     F.parent.mkdir(parents=True, exist_ok=True)
     out = {"_apraksts": APRAKSTS} | {k: d[k] for k in DEF if k in d}
-    F.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = F.with_name(F.name + ".tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, F)                                 # vecais fails nekad nepaliek pa pusei pārrakstīts
 
 
 def remember(k, item, n=10):

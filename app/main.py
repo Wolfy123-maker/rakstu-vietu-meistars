@@ -569,7 +569,20 @@ class Main(QMainWindow):
         self.restore(self, "galvenais")
         QTimer.singleShot(4000, self.auto_update_check)
         last = [x for x in I.get("pedejie_projekti") if Path(x).exists()]
-        if last:
+        mark = HERE.parent / "atjauninasana.txt"                      # iepriekšējās atjaunināšanas rezultāts
+        try:
+            failed = mark.read_text(encoding="utf-8").strip().startswith("neizdev")
+            mark.unlink()
+        except OSError:
+            failed = False
+        if I.BOJATS:
+            log.warning("Iestatījumu fails bija bojāts; kopija: %s", I.BOJATS)
+            self.stat.setText(f"Iestatījumu fails bija bojāts, tāpēc lietoti noklusētie iestatījumi. Bojātā faila kopija: {I.BOJATS}")
+        elif failed:
+            log.warning("Iepriekšējā atjaunināšana neizdevās: darbojas vecā versija")
+            self.stat.setText("Atjaunināšana neizdevās (mape app bija aizņemta), tāpēc darbojas iepriekšējā versija. "
+                              "Aizver citas programmas, kas lieto šo mapi, un mēģini vēlreiz: Iestatījumi → Atjaunināšana.")
+        elif last:
             self.stat.setText(f"Pēdējais darbs: {Path(last[0]).parent.name}. Atver to ar “Atvērt projektu” bultiņu (vai {K.nice('atvert')}).")
 
     # ---- stāvoklis ----
@@ -2509,9 +2522,7 @@ class Main(QMainWindow):
         exe = root / "Rakstu vietu meistars.exe"
         start = f'start "" "{exe}"' if exe.exists() else f'start "" "{sys.executable.replace("python.exe", "pythonw.exe")}" "{root / "app" / "main.py"}"'
         bat = Path(tempfile.gettempdir()) / "rakstu_vietu_meistars_atjaunot.bat"
-        bat.write_text("@echo off\r\nchcp 65001 >nul\r\n"
-                       f":w\r\n%SystemRoot%\\System32\\tasklist.exe /FI \"PID eq {os.getpid()}\" | %SystemRoot%\\System32\\find.exe \"{os.getpid()}\" >nul && (%SystemRoot%\\System32\\PING.EXE -n 2 127.0.0.1 >nul & goto w)\r\n"
-                       f'cd /d "{root}"\r\nrename app {old}\r\nrename app_jauns app\r\n{start}\r\n', encoding="utf-8", newline="")
+        bat.write_text(atjauninat.swap_script(root, os.getpid(), old, start), encoding="utf-8", newline="")
         log.info("Atjaunināšana no %s; vecā versija -> %s", p, old)
         subprocess.Popen(["cmd", "/c", str(bat)], creationflags=subprocess.CREATE_NO_WINDOW, cwd=str(root))
         parent.reject()
